@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { folderPins, foldersWithProjects, projectMatches } from "../lib/folder-pins.ts";
+import { folderPins, foldersWithProjects, pinsFirst, projectMatches } from "../lib/folder-pins.ts";
 
 const folders = [
   { id: "work", parentId: null, projectIds: ["work-project"], threadIds: ["root-filed"] },
@@ -11,6 +11,13 @@ const folders = [
 
 const thread = (id, projectId, fields = {}) => ({
   id, projectId, isPinned: true, pinSortKey: null, pinnedAt: 100, ...fields,
+});
+
+test('pin positions override title sort without changing the order of ordinary chats', () => {
+  const rows = [thread('a', '', {pinSortKey: 'B'}), thread('z', '', {pinSortKey: 'A'}),
+    thread('d', '', {isPinned: false}), thread('b', '', {isPinned: false})];
+  rows.sort(pinsFirst((a, b) => a.id.localeCompare(b.id)));
+  assert.deepEqual(rows.map(t => t.id), ['z', 'a', 'b', 'd']);
 });
 
 test("a filed thread rolls up through every ancestor, regardless of its native project", () => {

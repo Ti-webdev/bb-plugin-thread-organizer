@@ -1,6 +1,17 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { state, attentionFirst, availableStatuses, folderCounts, matchesStatus, threadOrders } from '../lib/status.ts';
+import { state, attentionFirst, availableStatuses, folderCounts, matchesStatus, sideChatsBySource, threadOrders } from '../lib/status.ts';
+
+test('side chats follow their fork source, excluding workers and visible forks', () => {
+  const side = { id: 'a', isHidden: true, originPluginId: 'side-chat', sourceThreadId: 'main', parentThreadId: null };
+  const nested = { ...side, id: 'b', sourceThreadId: 'a' };
+  const tree = sideChatsBySource([nested, side, { ...side, id: 'worker', originPluginId: 'nested-status' },
+    { ...side, id: 'visible', isHidden: false }], threadOrders.Manual);
+  assert.deepEqual(tree.get('main'), [side]);
+  assert.deepEqual(tree.get('a'), [nested]);
+  const older = { ...side, sourceThreadId: null, lifecycleOwnerThreadId: 'main' };
+  assert.deepEqual(sideChatsBySource([older], threadOrders.Manual).get('main'), [older]);
+});
 
 test('activity includes child status changes, titles sort naturally and manual order survives', () => {
   const rows = [
@@ -8,6 +19,9 @@ test('activity includes child status changes, titles sort naturally and manual o
     { displayTitle: 'Chat 2', createdAt: 2, parentThreadId: 'a', latestAttentionAt: 2, experimental_statusChangedAt: 4 },
   ];
   assert.deepEqual(rows.toReversed().sort(threadOrders['Last activity']), rows);
+  const basic = { createdAt: 1, latestAttentionAt: 7, status: 'idle' };
+  assert.equal(state(basic).label, 'Idle');
+  assert.deepEqual([rows[1], basic].sort(threadOrders['Last activity']), [basic, rows[1]]);
   rows[0].experimental_statusChangedAt = 1;
   rows[0].updatedAt = 100;
   for (const name of ['Last activity', 'Title A–Z', 'Newest first']) {

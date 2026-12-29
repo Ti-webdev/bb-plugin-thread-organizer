@@ -17,14 +17,20 @@ the release is listed. You can also install the tagged release from GitHub.
 bb plugin install nested-status@bb-community
 ```
 
-Requires BB 0.51 or later and BB Plugin SDK 0.6.216 or later.
+Requires BB 0.51 or later and BB Plugin SDK 0.6.216 or later. No custom BB build is required. Side branches depend on BB's Side Chat plugin and access to hidden threads. Older hosts may only report drafts for sidebar threads. If the New thread button is unavailable, the draft pencil appears in the search bar instead.
 
 ## Use
 
-A pencil before the title marks an unsent draft on this device. In Thread Organizer settings, choose **Agent**, **Generated** or **Hidden** for chat icons. Enable **Generate folder icons** separately. **Generated icon style** applies to both: Outline (Hugeicons), Color (Flat Color Icons) or Emoji. Topics are matched locally using English and Russian keywords. Unmatched chats use a speech bubble; unmatched folders get a consistent symbol based on their name.
-The pencil beside **All** appears when another chat has a draft. Click it to show all chats with drafts, or click it again to clear the filter. **Last activity** uses the latest attention event or status change for both root and child threads, not read or rename times.
+A pencil on the right marks an unsent draft on this device. Hover or select the chat to see its actions instead. In Thread Organizer settings, choose **Agent**, **Generated** or **Hidden** for chat icons. Enable **Generate folder icons** separately. **Generated icon style** applies to both: Outline (Hugeicons), Color (Flat Color Icons) or Emoji. Topics are matched locally using English and Russian keywords. Unmatched chats use a speech bubble; unmatched folders get a consistent symbol based on their name.
+After you switch chats, a pencil marks **New thread** in BB’s built-in navigation or replaces **+** on the destination folder. It stays until you clear or send the draft in this window. Open the **Drafts** filter to resume any new thread draft, including with custom navigation. No thread is created until you send.
 
-Use the icons on the right of the search field to switch between **Folders** and **Flat list** or sort threads. In **Flat list**, the same bar lets you select **Active**, **Archived** or **All**. Each view remembers its sort order on this device. Choose **Manual** in Folders to see your drag-and-drop order.
+The pencil beside **All** appears when another chat or a new thread has a draft. Click it to show drafts, or click it again to clear the filter. **Last activity** uses the latest attention event or status change for both root and child threads, not read or rename times.
+
+Turn on **Side chats** between the folder and sort buttons to show indented branches under their source chats. Both views share this choice. Hidden background workers stay out of the list.
+With **Side chats** enabled, the pencil filter lists side chats with drafts individually, even when their source has no draft.
+Enable **Generate side chat titles** to save a short AI title in BB after an untitled side chat finishes a turn. Use **Regenerate side chat title** in the branch menu to replace it. The configured agent receives previews of the first question and answer, the parent title and the previous title in a temporary hidden chat. Model usage may incur charges. The sidebar refreshes within 15 seconds.
+
+Toggle the folder icon in the search bar: pressed for **Folders**, released for **Flat list**. In **Flat list**, the same bar lets you select **Active**, **Archived** or **All**. Each view remembers its sort order on this device. Choose **Manual** in Folders to see your drag-and-drop order.
 
 New folders stay visible until their first thread is filed. Folder counts include visible threads in subfolders, not archived threads or project shortcuts. Turn off **Hide empty folders** in Settings → Plugins → Thread Organizer to see all empty folders and those containing only archived threads.
 
@@ -55,7 +61,7 @@ Project entries also serve as shortcuts for starting threads.
 
 - Drop a folder heading near the top or bottom of another heading to reorder it, or in the center to nest it. Drag project shortcuts above or below each other to reorder them.
 - In **Folders**, drag a thread by its icon, title or status with a mouse or trackpad. Press Escape to cancel. On touchscreens, use **Move to folder** instead.
-- Drop a thread above or below another thread to switch to Manual order, including across folders. Drop it on a folder heading to file it without changing the sort mode. Drag between pinned rows to update their shared order.
+- Drop an unpinned thread above or below another unpinned thread to switch to Manual order, including across folders. Drop it on a folder heading to file it without changing the sort mode. Drag between pinned rows to update their shared order without changing the sort mode.
 - Click **+** beside a folder’s **⋯** menu or choose **New thread here** from that menu. The composer shows the destination above the prompt. Pick a project or personal workspace, then send to create the thread in that folder.
 - A folder’s **⋯** menu has **Collapse all** and **Expand all** for that folder and its subfolders.
 - Hover over a folder and click **Archive** to the right of **⋯** to review and archive matching threads directly in that folder, excluding subfolders.
@@ -68,7 +74,7 @@ Project entries also serve as shortcuts for starting threads.
 
 ## Sidebar views and search
 
-**Flat list** · Pinned chats appear first. The chosen sort applies within each group.
+**Flat list** · Drag pinned chats above or below one another. Their order is shared with Folders. The chosen sort applies only to unpinned chats.
 
 <img src="screenshots/flat-en.png" width="446" alt="Flat list with the Active filter and view and sort controls in the search bar">
 

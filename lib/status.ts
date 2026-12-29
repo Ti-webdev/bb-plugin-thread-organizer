@@ -28,7 +28,7 @@ export function state(t: Thread) {
   if (t.runtimeStatus === 'error' || t.indicator === 'queued-failed' || t.indicator === 'unread-error') return error;
   if (t.runtimeStatus === 'waiting-for-host') return host;
   if (t.runtimeStatus === 'pending' || t.indicator === 'queued-waiting' && t.runtimeStatus === 'idle') return queued;
-  if (t.runtimeStatus !== 'idle' || t.activity.backgroundAgents || t.activity.backgroundCommands || t.activity.workflows) return working;
+  if ((t.runtimeStatus ?? t.status ?? 'idle') !== 'idle' || t.activity?.backgroundAgents || t.activity?.backgroundCommands || t.activity?.workflows) return working;
   if (t.indicator === 'unread-success') return done;
   if (t.isUnread) return unread;
   return idle;
@@ -46,8 +46,22 @@ export function attentionFirst(a: Thread, b: Thread) {
   return Math.min(state(a).priority, 2) - Math.min(state(b).priority, 2);
 }
 
+export function sideChatsBySource(threads: readonly Thread[], order: (a: Thread, b: Thread) => number) {
+  const children = new Map<string, Thread[]>();
+  for (const thread of threads) {
+    if (!thread.isHidden || thread.originPluginId !== 'side-chat') continue;
+    const source = thread.sourceThreadId ?? thread.parentThreadId ?? thread.lifecycleOwnerThreadId;
+    if (!source || source === thread.id) continue;
+    const siblings = children.get(source);
+    if (siblings) siblings.push(thread);
+    else children.set(source, [thread]);
+  }
+  for (const siblings of children.values()) siblings.sort(order);
+  return children;
+}
+
 function lastActivity(thread: Thread) {
-  return Math.max(thread.latestAttentionAt, thread.experimental_statusChangedAt);
+  return Math.max(thread.latestAttentionAt ?? 0, thread.experimental_statusChangedAt ?? thread.createdAt);
 }
 
 const titles = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });

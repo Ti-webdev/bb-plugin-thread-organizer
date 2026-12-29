@@ -1,6 +1,6 @@
 ## See which threads need you
 
-A pencil before a chat title marks an unsent draft on this device. Keep agent icons, hide them, or show local topic icons. Enable folder icons separately. Choose Outline, Color or Emoji for generated icons.
+A pencil marks drafts. Choose agent icons, hide them or use local topic icons (Outline, Color or Emoji). Folder icons are optional.
 When another chat has a draft, click the pencil next to **All** to show only chats with drafts. **Last activity** includes status changes for both top-level and child threads.
 
 Collapsed folders count running threads and items that need attention, including
@@ -26,7 +26,7 @@ Use **Move to folder** from a thread’s menu in any sidebar view to pick an
 existing folder or create one under any parent. Drag threads to reorder them or
 move them between folders. Threads without a folder appear in **Unfiled**.
 Pinned threads appear in their folder, in each ancestor folder, and in
-**Pinned** at the top. Drag a pinned row to reorder it. Click its pin in either view to unpin it everywhere.
+**Pinned** at the top. Drag a pinned chat above or below another in Flat list or Folders. Both views share this order, independent of how you sort other chats. Click a pin to unpin the chat everywhere.
 
 ## Switch views from the sidebar
 
@@ -46,8 +46,12 @@ Use the archive button beside a folder’s menu to review and archive matching t
 
 Enable **Automatically organize chats with an agent** in Settings → Plugins → Thread Organizer. Pause any other filing automation first. After a user turn finishes, the agent uses the title of a visible top-level chat to pick a topic under its project. It can create missing folders or use existing ones only.
 
-After a completed turn, the agent sorts titled chats that are unfiled or in the project root. Manual subfolder assignments stay put. No scheduled scan. On failure or a 60-second timeout, the chat stays where it is.
+Only unfiled and project-root chats are eligible. No scheduled scan. Failed requests leave chats in place.
+
+## Side chats
+
+On standard BB, turn on **Side chats** to see branches from the Side Chat plugin. **Generate side chat titles** and **Regenerate side chat title** send question and reply previews, parent and previous titles to the selected agent. Usage may incur charges.
 
 ## Requirements
 
-Requires BB 0.51+ and BB Plugin SDK 0.6.216+. AI filing is off by default. Turn off **Use current chat agent and model** to choose another agent and model available in BB. A temporary hidden chat runs in the project environment with the title, topic names and naming instructions. Usage may incur charges.
+BB 0.51+, SDK 0.6.216+. AI is optional. Turn off **Use current chat agent and model** to choose a BB agent. Filing sends the title, topics and instructions to a hidden chat in the project environment. Usage may incur charges.

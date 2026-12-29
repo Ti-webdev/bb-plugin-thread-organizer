@@ -6,7 +6,9 @@ import { topicIcon } from './lib/topic-icon';
 import {
   definePluginApp,
   experimental_NewThreadComposer as NewThreadComposer,
+  experimental_Icon as BbIcon,
   experimental_useProviders,
+  experimental_useSidebarNavigation,
   experimental_useSidebarThreads,
   experimental_useThreadRequests,
   experimental_useSidebarThreadSplit,
@@ -16,11 +18,11 @@ import {
   experimental_showErrorToast,
   useBbContext,
   useBbNavigate,
+  useComposer,
   useRealtime,
   useRealtimeConnectionState,
   useRpc,
   useSdk,
-  useSidebarThreadDraft,
   useSidebarThreadDraftIds,
   useSettings,
   experimental_ProviderModelPicker as Picker,
@@ -37,8 +39,8 @@ import type { Folder, SidebarView, rpcContract } from "./server";
 import { Icon } from "@/components/ui/icon";
 import { usePortalScopeProps } from "@/lib/portal-scope";
 import { cn } from "@/lib/utils";
-import { folderPins, foldersWithProjects, projectMatches, projectPlacement, sortedPins } from "@/lib/folder-pins";
-import { availableStatuses, threadOrders, folderCounts, matchesStatus, state } from "@/lib/status";
+import { folderPins, foldersWithProjects, pinsFirst, projectMatches, projectPlacement, sortedPins } from "@/lib/folder-pins";
+import { availableStatuses, threadOrders, folderCounts, matchesStatus, sideChatsBySource, state } from "@/lib/status";
 
 const COLLAPSED_KEY = "bb-plugin-simple-sidebar-folders:collapsed";
 const PINNED_GROUP = "view:pinned";
@@ -217,6 +219,7 @@ function FolderComposerPage({ subPath }: PluginNavPanelProps) {
           layout="document"
           onSubmit={async (request) => {
             const thread = await sdk.threads.spawn(request);
+            trackDraft(folder.id, false);
             try {
               const { ok } = await rpc.call("thread_assign", { threadId: thread.id, folderId: folder.id });
               if (!ok) throw new Error("The folder no longer exists.");
@@ -340,6 +343,7 @@ interface MenuState {
 
 function FolderHeader({
   folder,
+  hasDraft,
   collapsed,
   counts,
   editing,
@@ -353,6 +357,7 @@ function FolderHeader({
   onCancelRename,
 }: {
   folder: Folder;
+  hasDraft: boolean;
   collapsed: boolean;
   counts: { running: number; attention: number; total: number };
   editing: boolean;
@@ -410,9 +415,10 @@ function FolderHeader({
           {label}
         </button>
       )}
-      <button type="button" className={actionClass} onClick={onNewThread}
-        title="Start a thread in this folder" aria-label={`Start a thread in “${folder.name}”`}>
-        <Icon name="Plus" className="size-3.5" aria-hidden="true" />
+      <button type="button" className={cn(actionClass, hasDraft && 'opacity-100 text-primary')} onClick={onNewThread}
+        title={hasDraft ? 'Resume draft' : 'Start a thread in this folder'}
+        aria-label={`${hasDraft ? 'Resume draft' : 'Start a thread'} in “${folder.name}”`}>
+        {hasDraft ? <Pencil /> : <Icon name="Plus" className="size-3.5" aria-hidden="true" />}
       </button>
       <button
         type="button"
@@ -745,30 +751,109 @@ function PinIcon() {
   </span>;
 }
 
-function DraftIcon({ threadId }: { threadId: string }) {
-  const { hasUnsubmittedDraft } = useSidebarThreadDraft(threadId);
-  if (!hasUnsubmittedDraft) return null;
+// BB owns the text, mentions and uploads. Keep only return destinations in this window.
+const pendingDrafts = new Set<string>();
+const visibleDrafts = new Set<string>();
+const draftEvents = new EventTarget();
+
+function trackDraft(folderId: string, present: boolean) {
+  if (present) {
+    if (!visibleDrafts.has(folderId)) pendingDrafts.add(folderId);
+    return;
+  }
+  pendingDrafts.delete(folderId);
+  if (visibleDrafts.delete(folderId)) draftEvents.dispatchEvent(new Event('change'));
+}
+
+function NewDraftObserver() {
+  const composer = useComposer();
+  const { experimental_pluginPanel: panel } = useBbContext();
+  // Capture the destination on mount, before navigation changes the route.
+  const [folderId] = useState(() => !panel ? '' : panel.pluginId === 'nested-status' && panel.path === FOLDER_COMPOSER_PATH ? panel.subPath : null);
+  const empty = composer.isEmpty;
+  const wasFilled = useRef(false);
+  useEffect(() => {
+    // On return BB can mount an empty editor before restoring the draft.
+    if (folderId !== null && (!empty || wasFilled.current)) trackDraft(folderId, !empty);
+    wasFilled.current = !empty;
+  }, [empty, folderId]);
+  useEffect(() => {
+    if (folderId !== null) return composer.onSubmitted?.(() => trackDraft(folderId, false));
+  }, [composer, folderId]);
+  return null;
+}
+
+// BB has no badge slot for its own New thread action. Keep the host button and its shortcuts.
+function NewThreadPencil() {
+  const item = experimental_useSidebarNavigation().items.find(i => i.action.kind === 'new-thread');
+  const navigate = useBbNavigate();
+  const [button, setButton] = useState<HTMLButtonElement | null>(null);
+  useEffect(() => {
+    const locate = () => {
+      const list = document.querySelector<HTMLButtonElement>('[data-sidebar-navigation-item="__bb__/new-thread"] button');
+      if (list || !item || !document.querySelector('[data-testid="app-nav-rail"]')) {
+        setButton(list);
+        return;
+      }
+      const rail = Array.from(document.querySelectorAll<HTMLButtonElement>('button[aria-keyshortcuts], button.w-auto.flex-1'))
+        .find(b => b.querySelector('span.truncate')?.textContent === item.label);
+      setButton(rail ?? null);
+    };
+    locate();
+    const observer = new MutationObserver(() => {
+      if (!button?.isConnected) locate();
+    });
+    observer.observe(document.body, { childList: true, subtree: true });
+    return () => observer.disconnect();
+  }, [item?.label, button]);
+  if (!button) return <button type="button" title="Resume new thread draft" aria-label="Resume new thread draft"
+    className="inline-flex shrink-0 size-6 items-center justify-center text-primary"
+    onClick={() => navigate.toCompose({ focusPrompt: true })}><Pencil /></button>;
+  return createPortal(<span role="img" title="Unsent draft" aria-label="Unsent draft"
+    style={{ display: 'inline-flex', alignSelf: 'center', flexShrink: 0, marginInlineEnd: 5, color: 'var(--primary, #60a5fa)' }}><Pencil /></span>, button);
+}
+
+function NewDraftRows({ drafts, onNavigate }: { drafts: StatusFilters['newDrafts']; onNavigate: () => void }) {
+  const navigate = useBbNavigate();
+  return drafts.map(folder => <button key={folder?.id ?? ''} type="button"
+    className="flex w-full items-center gap-1.5 rounded px-1 py-1 text-xs hover:bg-state-hover"
+    onClick={() => {
+      if (folder) navigate.toPluginPanel(FOLDER_COMPOSER_PATH, { subPath: folder.id });
+      else navigate.toCompose({ focusPrompt: true });
+      onNavigate();
+    }}>
+    <span className="text-primary"><Pencil /></span>
+    <span className="truncate">New thread draft{folder && ` · ${folder.name}`}</span>
+  </button>);
+}
+
+function DraftIcon() {
   return <span role="img" aria-label="Unsent draft" title="Unsent draft" className="inline-flex shrink-0 text-primary">
     <Pencil />
   </span>;
 }
 
 function ThreadRow({
-  thread, provider, active, shortcut, onNavigate, drag,
+  thread, providersById, activeThreadId, sideChats, drafts, shortcut, onNavigate, drag,
 }: {
   thread: PluginSidebarThread;
-  provider?: PluginProvidersState["providers"][number];
-  active: boolean;
+  providersById: ReadonlyMap<string, PluginProvidersState["providers"][number]>;
+  activeThreadId: string | null;
+  sideChats?: ReadonlyMap<string, PluginSidebarThread[]>;
+  drafts: ReadonlySet<string>;
   shortcut: boolean;
   onNavigate: () => void;
   drag?: { start: (event: React.PointerEvent<HTMLElement>, id: string) => void; side?: DropSide };
 }) {
   const navigate = useBbNavigate();
   const sdk = useSdk();
+  const rpc = useRpc<typeof rpcContract>();
   const { splitProps } = experimental_useSidebarThreadSplit(thread.id);
   const icon = useSettings().values?.chatIcon;
   const hoverSide = drag?.side;
-  return (
+  const provider = providersById.get(thread.providerId);
+  const active = activeThreadId === thread.id;
+  return (<>
     <div
       className={cn("group/thread relative flex min-w-0 items-center gap-0.5 rounded-md px-1 hover:bg-state-hover",
         active && "bg-state-hover", "cursor-grab select-none",
@@ -795,7 +880,6 @@ function ThreadRow({
           <Icon name="Pin" className="size-3.5" aria-hidden="true" />
         </button>
       )}
-      <DraftIcon threadId={thread.id} />
       <a
         href={thread.href}
         draggable={false}
@@ -814,9 +898,15 @@ function ThreadRow({
         {thread.displayTitle}
       </a>
       <StatusBadge thread={thread} />
+      {!active && drafts.has(thread.id) && (
+        <span className="pointer-events-none absolute right-1.5 flex group-hover/thread:hidden group-focus-within/thread:hidden pointer-coarse:right-7">
+          <DraftIcon />
+        </span>
+      )}
       {!thread.isArchived && (
         <button type="button" title="Archive" aria-label={`Archive: ${thread.displayTitle}`}
-          className="invisible shrink-0 rounded p-0.5 text-subtle-foreground hover:bg-state-hover group-hover/thread:visible"
+          className={cn("shrink-0 rounded p-0.5 text-subtle-foreground hover:bg-state-hover",
+            !active && "invisible group-hover/thread:visible group-focus-within/thread:visible")}
           onClick={() => sdk.threads.archive({ threadId: thread.id }).catch(error =>
             experimental_showErrorToast({ error, fallbackMessage: "Could not archive the thread." }))}>
           <Icon name="Archive" className="size-3.5" aria-hidden="true" />
@@ -824,15 +914,32 @@ function ThreadRow({
       )}
       <ThreadActionsMenu
         thread={thread}
+        inline={thread.originPluginId === 'side-chat' && thread.isHidden && !thread.isArchived ? [{
+          key: 'side-title', group: experimental_THREAD_ACTION_GROUPS.organize,
+          action: { label: 'Regenerate side chat title', icon: 'SideChat', async run() {
+            try { await rpc.call('sideTitle', { threadId: thread.id, regenerate: true }); }
+            catch (error) { report(error); }
+          } },
+        }] : undefined}
         trigger={(props) => (
           <button {...props} type="button" aria-label={`Actions for ${thread.displayTitle}`}
-            className={cn(props.className, "shrink-0 rounded p-0.5 text-subtle-foreground opacity-0 group-hover/thread:opacity-100 focus:opacity-100 pointer-coarse:opacity-100")}>
+            className={cn(props.className, "shrink-0 rounded p-0.5 text-subtle-foreground",
+              !active && "opacity-0 group-hover/thread:opacity-100 group-focus-within/thread:opacity-100 pointer-coarse:opacity-100")}>
             <Icon name="MoreHorizontal" className="size-3.5" aria-hidden="true" />
           </button>
         )}
       />
     </div>
-  );
+    {sideChats?.get(thread.id)?.map((child, i, siblings) => (
+      <div key={child.id} className="relative ml-2 pl-3">
+        <span aria-hidden="true" className={cn('pointer-events-none absolute left-0 top-0 border-l border-dashed border-subtle-foreground/60',
+          i === siblings.length - 1 ? 'h-3' : 'bottom-0')} />
+        <span aria-hidden="true" className="pointer-events-none absolute left-0 top-3 w-3 border-t border-dashed border-subtle-foreground/60" />
+        <ThreadRow thread={child} providersById={providersById} activeThreadId={activeThreadId}
+          sideChats={sideChats} drafts={drafts} shortcut={false} onNavigate={onNavigate} />
+      </div>
+    ))}
+  </>);
 }
 
 function ThreadGroup({
@@ -861,23 +968,50 @@ function ThreadGroup({
 
 interface StatusFilters {
   drafts: ReadonlySet<string>;
+  sideDrafts: PluginSidebarThread[];
+  newDrafts: (Folder | null)[];
   value: string;
   onChange: (value: string) => void;
   hidden: string[];
   setHidden: (labels: string[]) => void;
 }
 
-function useStatusFilter(): StatusFilters {
+function useStatusFilter(folders: Folder[], activeThreadId: string | null, sideChats: ReadonlyMap<string, PluginSidebarThread[]> | undefined): StatusFilters {
+  const [pending, setPending] = useState(() => [...visibleDrafts]);
+  useEffect(() => {
+    const refresh = () => setPending([...visibleDrafts]);
+    draftEvents.addEventListener('change', refresh);
+    refresh();
+    return () => draftEvents.removeEventListener('change', refresh);
+  }, []);
+  useEffect(() => {
+    if (!activeThreadId || !pendingDrafts.size) return;
+    for (const id of pendingDrafts) visibleDrafts.add(id);
+    pendingDrafts.clear();
+    draftEvents.dispatchEvent(new Event('change'));
+  }, [activeThreadId]);
+  const newDrafts: (Folder | null)[] = [];
+  for (const id of pending) {
+    const folder = id ? folders.find(f => f.id === id) : null;
+    if (folder !== undefined) newDrafts.push(folder);
+  }
   const [value, onChange] = useState("");
   const [hidden, setHidden] = useState<string[]>([]);
-  const drafts = useSidebarThreadDraftIds();
-  return { value, onChange, hidden, setHidden, drafts };
+  const sidebarDrafts = useSidebarThreadDraftIds();
+  // BB omits hidden forks from the default subscription. The host accepts
+  // explicit thread/project pairs; the pinned SDK only types the no-arg form.
+  const sides = useMemo(() => sideChats ? [...sideChats.values()].flat() : [], [sideChats]);
+  const sideIds = (useSidebarThreadDraftIds as (threads: PluginSidebarThread[]) => ReadonlySet<string>)(sides);
+  const drafts = sideIds.size ? new Set([...sidebarDrafts, ...sideIds]) : sidebarDrafts;
+  const sideDrafts = sides.filter(chat => drafts.has(chat.id));
+  return { value, onChange, hidden, setHidden, drafts, newDrafts, sideDrafts };
 }
 
-function StatusFilter({ threads, activeThreadId, value, onChange, hidden, setHidden, drafts }:
+function StatusFilter({ threads, activeThreadId, value, onChange, hidden, setHidden, drafts, newDrafts, sideDrafts }:
   StatusFilters & { threads: readonly PluginSidebarThread[]; activeThreadId: string | null }) {
   const { options, value: status } = availableStatuses(threads, value);
-  const hasDrafts = drafts.size > 0 && threads.some(t => t.id !== activeThreadId && !t.isHidden && drafts.has(t.id));
+  const hasDrafts = newDrafts.length > 0 || sideDrafts.some(t => t.id !== activeThreadId) ||
+    (drafts.size > 0 && threads.some(t => t.id !== activeThreadId && !t.isHidden && drafts.has(t.id)));
   const valid = value === 'Drafts' && hasDrafts ? value : status;
   useEffect(() => {
     if (valid !== value) onChange(valid);
@@ -931,7 +1065,8 @@ interface SearchHit {
   snippet?: string;
 }
 
-function ThreadSearch({ folders, onNavigate, toolbar, children }: {
+function ThreadSearch({ folders, onNavigate, toolbar, children, drafts }: {
+  drafts: ReadonlySet<string>;
   folders: Folder[]; onNavigate: () => void; toolbar: ReactNode; children: ReactNode;
 }) {
   const sdk = useSdk();
@@ -1000,7 +1135,7 @@ function ThreadSearch({ folders, onNavigate, toolbar, children }: {
               <span className="flex items-center gap-1 font-medium">
                 {generated && <TopicIcon name={hit.title} />}
                 {hit.isPinned && <PinIcon />}
-                <DraftIcon threadId={hit.id} />
+                {drafts.has(hit.id) && <DraftIcon />}
                 <span className="truncate">{hit.title}</span>
               </span>
               {hit.snippet && <span className="line-clamp-2 break-words">{hit.snippet}</span>}
@@ -1013,9 +1148,97 @@ function ThreadSearch({ folders, onNavigate, toolbar, children }: {
   </>;
 }
 
+function useThreadDrag(
+  activeById: Map<string, PluginSidebarThread>,
+  folderRows?: Map<string, PluginSidebarThread[]>,
+  placeInFolder?: (id: string, folderId: string, position?: Position & { order: string[] }) => void,
+) {
+  const sdk = useSdk();
+  const [hover, setHover] = useState<{ id: string; zone: DropSide | 'inside'; folderId?: string } | null>(null);
+  const cancelPointer = useRef<(() => void) | null>(null);
+  useEffect(() => () => cancelPointer.current?.(), []);
+
+  const placePin = (threadId: string, anchorId: string, side: DropSide) => {
+    const otherPins = sortedPins([...activeById.values()]).filter(thread => thread.id !== threadId);
+    const anchorIndex = otherPins.findIndex(thread => thread.id === anchorId);
+    if (anchorIndex === -1) return;
+    const index = anchorIndex + (side === 'after' ? 1 : 0);
+    sdk.threads.reorderPinned({
+      threadId,
+      previousThreadId: otherPins[index - 1]?.id ?? null,
+      nextThreadId: otherPins[index]?.id ?? null,
+    }).catch(report);
+  };
+  // A native drag cancels pointer tracking, including BB's split/composer gesture.
+  const startPointer = (down: React.PointerEvent<HTMLElement>, id: string) => {
+    if (!down.isPrimary || down.button !== 0 || down.pointerType === 'touch') return;
+    const root = down.currentTarget.closest<HTMLElement>('[data-folder-list]')!;
+    const source = activeById.get(id)!;
+    const scope = root.getRootNode();
+    const surface = scope instanceof ShadowRoot ? scope : root.ownerDocument;
+    cancelPointer.current?.();
+    const controller = new AbortController();
+    const options = { capture: true, signal: controller.signal };
+    let moving = false;
+    const clear = () => setHover(null);
+    const cancel = () => {
+      controller.abort();
+      cancelPointer.current = null;
+      clear();
+    };
+    cancelPointer.current = cancel;
+    const track = (event: PointerEvent) => {
+      if (event.pointerId !== down.pointerId) return;
+      const finish = event.type === 'pointerup';
+      const { clientX: x, clientY: y } = event;
+      if (!moving && Math.hypot(x - down.clientX, y - down.clientY) < 5) {
+        if (finish) cancel();
+        return;
+      }
+      moving = true;
+      const target = surface.elementFromPoint(x, y)?.closest<HTMLElement>('[data-thread-row],[data-folder-heading]');
+      if (finish) {
+        cancel();
+        // Suppress only the click synthesized by this release, not the next press.
+        const block = (click: MouseEvent) => {
+          click.preventDefault();
+          click.stopPropagation();
+        };
+        root.addEventListener('click', block, true);
+        setTimeout(() => root.removeEventListener('click', block, true), 0);
+      }
+      if (!target || !root.contains(target)) return clear();
+      const heading = target.dataset.folderHeading;
+      if (heading && placeInFolder) {
+        if (finish) return placeInFolder(id, heading);
+        setHover(prev => prev?.id === heading ? prev : { id: heading, zone: 'inside' as const });
+        return;
+      }
+      const anchor = activeById.get(target.dataset.threadRow!);
+      const folderId = target.closest<HTMLElement>('[data-folder-id]')?.dataset.folderId;
+      const rows = folderId && folderRows?.get(folderId);
+      if (!anchor || anchor.id === id || anchor.isPinned !== source.isPinned || (!anchor.isPinned && !rows)) return clear();
+      const rect = target.getBoundingClientRect();
+      const side = y < rect.top + rect.height / 2 ? 'before' : 'after';
+      if (!finish) {
+        setHover(prev => prev?.id === anchor.id && prev.zone === side && prev.folderId === folderId
+          ? prev : { id: anchor.id, zone: side, folderId });
+      } else if (anchor.isPinned) placePin(id, anchor.id, side);
+      else if (folderId && rows) placeInFolder?.(id, folderId, {
+        anchorId: anchor.id, side, order: rows.filter(t => !t.isPinned).map(t => t.id),
+      });
+    };
+    window.addEventListener('pointermove', track, options);
+    window.addEventListener('pointerup', track, options);
+    window.addEventListener('pointercancel', cancel, options);
+    window.addEventListener('blur', cancel, { signal: controller.signal });
+    window.addEventListener('keydown', event => { if (event.key === 'Escape') cancel(); }, options);
+  };
+  return { hover, setHover, startPointer };
+}
+
 function SidebarFolders({ activeThreadId, onNavigate }: PluginThreadListProps) {
   const rpc = useRpc<typeof rpcContract>();
-  const sdk = useSdk();
   const savedFolders = useFolders(rpc);
   const { collapsed, toggle, expand, setFolded } = useCollapsed();
   const navigate = useBbNavigate();
@@ -1025,19 +1248,17 @@ function SidebarFolders({ activeThreadId, onNavigate }: PluginThreadListProps) {
   const [menu, setMenu] = useState<MenuState | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [namingParent, setNamingParent] = useState<string | null>(null);
-  const { order, toolbar, chooseSort } = useThreadToolbar('folders');
-  const cancelPointer = useRef<(() => void) | null>(null);
-  useEffect(() => () => cancelPointer.current?.(), []);
+  const { order, toolbar, chooseSort, sideChats } = useThreadToolbar('folders', 'active', threads);
   const [draggedFolder, setDraggedFolder] = useState<Folder | null>(null);
-  const [hover, setHover] = useState<{ id: string; zone: DropSide | 'inside'; folderId?: string } | null>(null);
   const { requestArchive } = experimental_useThreadRequests();
   const archiveDialog = useRef<HTMLDialogElement>(null);
   const [archiveTarget, setArchiveTarget] = useState<{ name: string; ids: string[] } | null>(null);
 
   const activeThreads = threads.filter((thread) => !thread.isArchived && !thread.isHidden);
-  const filters = useStatusFilter();
+  const filters = useStatusFilter(savedFolders, activeThreadId, sideChats);
   const statusFilter = filters.value;
   const filtering = !!statusFilter || filters.hidden.length > 0;
+  const showDrafts = statusFilter === 'Drafts';
   const hideEmpty = useSettings().values?.hideEmptyFolders === true;
   const matching = filtering ? activeThreads.filter((t) => matchesStatus(t, statusFilter, activeThreadId, filters.hidden, filters.drafts)) : activeThreads;
   const byId = new Map(matching.map((thread) => [thread.id, thread]));
@@ -1116,103 +1337,35 @@ function SidebarFolders({ activeThreadId, onNavigate }: PluginThreadListProps) {
       expand(folderId);
     }).catch(report);
   };
-  const placePin = (threadId: string, anchorId: string, side: DropSide) => {
-    endDrag();
-    const otherPins = sortedPins(activeThreads).filter((thread) => thread.id !== threadId);
-    const anchorIndex = otherPins.findIndex((thread) => thread.id === anchorId);
-    if (anchorIndex === -1) return;
-    const index = anchorIndex + (side === "after" ? 1 : 0);
-    sdk.threads.reorderPinned({
-      threadId,
-      previousThreadId: otherPins[index - 1]?.id ?? null,
-      nextThreadId: otherPins[index]?.id ?? null,
-    }).then(() => chooseSort('Manual')).catch(report);
-  };
   const folderRows = new Map<string, PluginSidebarThread[]>();
-  // A native drag cancels pointer tracking, including BB's split/composer gesture.
-  const startPointer = (down: React.PointerEvent<HTMLElement>, id: string) => {
-    if (!down.isPrimary || down.button !== 0 || down.pointerType === 'touch') return;
-    const root = down.currentTarget.closest<HTMLElement>('[data-folder-list]')!;
-    const source = activeById.get(id)!;
-    const scope = root.getRootNode();
-    const surface = scope instanceof ShadowRoot ? scope : root.ownerDocument;
-    cancelPointer.current?.();
-    const controller = new AbortController();
-    const options = { capture: true, signal: controller.signal };
-    let moving = false;
-    const cancel = () => {
-      controller.abort();
-      cancelPointer.current = null;
-      endDrag();
-    };
-    cancelPointer.current = cancel;
-    const track = (event: PointerEvent) => {
-      if (event.pointerId !== down.pointerId) return;
-      const finish = event.type === 'pointerup';
-      const { clientX: x, clientY: y } = event;
-      if (!moving && Math.hypot(x - down.clientX, y - down.clientY) < 5) {
-        if (finish) cancel();
-        return;
-      }
-      moving = true;
-      const target = surface.elementFromPoint(x, y)?.closest<HTMLElement>('[data-thread-row],[data-folder-heading]');
-      if (finish) {
-        cancel();
-        // Suppress only the click synthesized by this release, not the next press.
-        const block = (click: MouseEvent) => {
-          click.preventDefault();
-          click.stopPropagation();
-        };
-        root.addEventListener('click', block, true);
-        setTimeout(() => root.removeEventListener('click', block, true), 0);
-      }
-      if (!target || !root.contains(target)) return endDrag();
-      const heading = target.dataset.folderHeading;
-      if (heading) {
-        if (finish) return placeInFolder(id, heading);
-        setHover(prev => prev?.id === heading ? prev : { id: heading, zone: 'inside' as const });
-        return;
-      }
-      const anchor = activeById.get(target.dataset.threadRow!);
-      const folderId = target.closest<HTMLElement>('[data-folder-id]')?.dataset.folderId;
-      const rows = folderId && folderRows.get(folderId);
-      if (!anchor || anchor.id === id || anchor.isPinned !== source.isPinned || (!anchor.isPinned && !rows)) return endDrag();
-      const rect = target.getBoundingClientRect();
-      const side = y < rect.top + rect.height / 2 ? 'before' : 'after';
-      if (!finish) {
-        setHover(prev => prev?.id === anchor.id && prev.zone === side && prev.folderId === folderId
-          ? prev : { id: anchor.id, zone: side, folderId });
-      } else if (anchor.isPinned) placePin(id, anchor.id, side);
-      else if (folderId && rows) placeInFolder(id, folderId, {
-        anchorId: anchor.id, side, order: rows.filter(t => !t.isPinned).map(t => t.id),
-      });
-    };
-    window.addEventListener('pointermove', track, options);
-    window.addEventListener('pointerup', track, options);
-    window.addEventListener('pointercancel', cancel, options);
-    window.addEventListener('blur', cancel, { signal: controller.signal });
-    window.addEventListener('keydown', event => { if (event.key === 'Escape') cancel(); }, options);
-  };
+  const { hover, setHover, startPointer } = useThreadDrag(activeById, folderRows, placeInFolder);
   const row = (thread: PluginSidebarThread, shortcut: boolean, folderId?: string) => {
     const side = hover?.id === thread.id && hover.zone !== 'inside' && hover.folderId === folderId ? hover.zone : undefined;
     return (
-      <ThreadRow key={thread.id} thread={thread} provider={providersById.get(thread.providerId)}
-        active={activeThreadId === thread.id} shortcut={shortcut} onNavigate={onNavigate}
+      <ThreadRow key={thread.id} thread={thread} providersById={providersById} sideChats={showDrafts ? undefined : sideChats}
+        activeThreadId={activeThreadId} drafts={filters.drafts} shortcut={shortcut} onNavigate={onNavigate}
         drag={{ start: startPointer, side }} />
     );
   };
 
   return (
     <div data-folder-list="" className="min-w-0 space-y-2 px-2 pb-3" aria-label="Thread Organizer" onDragEnd={endDrag}>
-      <ThreadSearch folders={savedFolders} onNavigate={onNavigate} toolbar={toolbar}>
+      <ThreadSearch drafts={filters.drafts} folders={savedFolders} onNavigate={onNavigate} toolbar={<>
+        {filters.newDrafts.includes(null) && <NewThreadPencil />}{toolbar}
+      </>}>
       <StatusFilter threads={activeThreads} activeThreadId={activeThreadId} {...filters} />
-      {status === "ready" && filtering && !matching.length && (
+      {status === "ready" && filtering && !matching.length && !showDrafts && (
         <p role="status" className="px-1 text-xs text-subtle-foreground">No threads match the selected statuses.</p>
       )}
       {status === "error" && <p role="status" className="px-1 text-xs">Could not load threads.</p>}
+      {showDrafts && <NewDraftRows drafts={filters.newDrafts} onNavigate={onNavigate} />}
+      {showDrafts && filters.sideDrafts.sort(order).map(thread => (
+        <ThreadRow key={thread.id} thread={thread} providersById={providersById}
+          activeThreadId={activeThreadId} drafts={filters.drafts} shortcut={false} onNavigate={onNavigate} />
+      ))}
       {pinned.length > 0 && (
         <ThreadGroup title="Pinned" folded={collapsed.has(PINNED_GROUP)} onToggle={() => toggle(PINNED_GROUP)}>
-          {pinned.sort(order).map((thread) => row(thread, true))}
+          {pinned.map((thread) => row(thread, true))}
         </ThreadGroup>
       )}
       {tree.filter(({ visible, folder }) => {
@@ -1226,9 +1379,8 @@ function SidebarFolders({ activeThreadId, onNavigate }: PluginThreadListProps) {
         const rows = isCollapsed ? [] : rowIds.map(id => activeById.get(id)).filter(t => t !== undefined);
         if (order === threadOrders.Manual && folder.manualOrder) {
           const rank = new Map(folder.manualOrder.map((id, i) => [id, i]));
-          rows.sort((a, b) => Number(b.isPinned) - Number(a.isPinned) ||
-            (rank.get(a.id) ?? rank.size) - (rank.get(b.id) ?? rank.size));
-        } else rows.sort(order);
+          rows.sort(pinsFirst((a, b) => (rank.get(a.id) ?? rank.size) - (rank.get(b.id) ?? rank.size)));
+        } else rows.sort(pinsFirst(order));
         folderRows.set(folder.id, rows);
         return (
           <section key={folder.id} data-folder-id={folder.id} aria-label={folder.name} style={{ paddingInlineStart: depth * 12 }}
@@ -1267,6 +1419,7 @@ function SidebarFolders({ activeThreadId, onNavigate }: PluginThreadListProps) {
               }}>
               <FolderHeader
                 folder={folder}
+                hasDraft={filters.newDrafts.some(draft => draft?.id === folder.id)}
                 collapsed={isCollapsed}
                 counts={counts.get(folder.id)!}
                 editing={editingId === folder.id}
@@ -1399,7 +1552,11 @@ function SidebarFolders({ activeThreadId, onNavigate }: PluginThreadListProps) {
   );
 }
 
-function useThreadToolbar(view: 'folders' | 'recent') {
+function useThreadToolbar(view: 'folders' | 'recent', lifecycle: 'active' | 'archived' | 'all', sidebar: readonly PluginSidebarThread[]) {
+  const sideKey = 'nested-status:show-side-chats';
+  const [showSides, setShowSides] = useState(() => {
+    try { return localStorage.getItem(sideKey) === 'true'; } catch { return false; }
+  });
   const rpc = useRpc<typeof rpcContract>();
   const key = `nested-status:sort:${view}`;
   const options = Object.keys(threadOrders).filter(name => view === 'folders' || name !== 'Manual');
@@ -1416,17 +1573,21 @@ function useThreadToolbar(view: 'folders' | 'recent') {
   }
   const toolbar = (
     <div className="flex items-center text-subtle-foreground">
-      <div role="group" aria-label="Thread view" className="flex">
-        {(['recent', 'folders'] as const).map(target => (
-          <button type="button" key={target} aria-pressed={target === view}
-            title={target === 'folders' ? 'Folders' : 'Flat list'}
-            className={cn('inline-flex size-6 items-center justify-center rounded hover:bg-state-hover', target === view && 'bg-state-hover text-primary')}
-            onClick={() => { if (target !== view) rpc.call('view_set', { view: target }).catch(report); }}>
-            <Icon name={target === 'folders' ? 'Folder' : 'List'} className="size-3.5" aria-hidden="true" />
-            <span className="sr-only">{target === 'folders' ? 'Folders' : 'Flat list'}</span>
-          </button>
-        ))}
-      </div>
+      <button type="button" aria-label="Folders" aria-pressed={view === 'folders'}
+        title={view === 'folders' ? 'Switch to flat list' : 'Switch to folders'}
+        className="inline-flex size-6 items-center justify-center rounded hover:bg-state-hover aria-pressed:bg-state-hover aria-pressed:text-primary"
+        onClick={() => rpc.call('view_set', { view: view === 'folders' ? 'recent' : 'folders' }).catch(report)}>
+        <Icon name="Folder" className="size-3.5" aria-hidden="true" />
+      </button>
+      <button type="button" aria-label="Side chats" aria-pressed={showSides}
+        title={showSides ? 'Hide side chats' : 'Show side chats'}
+        className="inline-flex size-6 items-center justify-center rounded hover:bg-state-hover aria-pressed:bg-state-hover aria-pressed:text-primary"
+        onClick={() => {
+          setShowSides(!showSides);
+          try { localStorage.setItem(sideKey, String(!showSides)); } catch { /* Session only. */ }
+        }}>
+        <BbIcon name="SideChat" className="size-3.5" aria-hidden="true" />
+      </button>
       <label className="relative inline-flex size-6 items-center justify-center rounded hover:bg-state-hover focus-within:ring-1 focus-within:ring-primary">
         <Icon name="ArrowUpDown" className="size-3.5" aria-hidden="true" />
         <select aria-label="Sort threads" title={`Sort threads: ${sort}`} value={sort}
@@ -1437,29 +1598,94 @@ function useThreadToolbar(view: 'folders' | 'recent') {
       </label>
     </div>
   );
-  return { order: threadOrders[sort], toolbar, chooseSort };
+  const order = threadOrders[sort];
+  // BB's sidebar bootstrap omits hidden forks. Request only Side Chat's own threads.
+  const sdk = useSdk();
+  const [threads, setThreads] = useState<PluginSidebarThread[]>([]);
+  useEffect(() => {
+    if (!showSides) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    setThreads([]);
+    const refresh = async () => {
+      const rows: PluginSidebarThread[] = [];
+      const limit = 100;
+      for (let offset = 0; !signal.aborted; offset += limit) {
+        const page = await sdk.threads.list({ originPluginId: 'side-chat', includeHidden: true,
+          archived: lifecycle === 'all' ? undefined : lifecycle === 'archived', limit, offset, signal });
+        for (const t of page) {
+          if (t.visibility !== 'hidden' || t.originPluginId !== 'side-chat' || t.deletedAt != null) continue;
+          if (lifecycle !== 'all' && (t.archivedAt !== null) !== (lifecycle === 'archived')) continue;
+          const isUnread = t.latestAttentionAt > (t.lastReadAt ?? 0);
+          const environments = 'workEnvironmentIds' in t && Array.isArray(t.workEnvironmentIds) ? t.workEnvironmentIds : [];
+          rows.push({ ...t, ...{ experimental_workEnvironmentIds: environments },
+            isHidden: true, isArchived: t.archivedAt !== null, isPinned: false,
+            displayTitle: t.title?.trim() || t.titleFallback?.trim() || `Side chat · ${t.id.slice(-6)}`, href: `/projects/${t.projectId}/threads/${t.id}`,
+            runtimeStatus: t.runtime?.displayStatus ?? t.status, experimental_statusChangedAt: t.statusChangedAt ?? t.createdAt,
+            isUnread, indicator: t.hasPendingInteraction ? 'waiting-for-input' : t.queuedWork === 'failed' ? 'queued-failed' : 'none', indicatorLabel: null,
+            environment: null, host: null, activity: { workflows: t.activity?.activeWorkflowCount ?? 0,
+              backgroundAgents: t.activity?.activeBackgroundAgentCount ?? 0, backgroundCommands: t.activity?.activeBackgroundCommandCount ?? 0,
+              planMode: t.activity?.activePlanModeCount ?? 0 } });
+        }
+        if (page.length < limit) break;
+      }
+      if (!signal.aborted) setThreads(rows);
+    };
+    let timer: number;
+    async function load() {
+      try { await refresh(); }
+      catch (error) {
+        if (signal.aborted) return;
+        report(error);
+        return;
+      }
+      if (!signal.aborted) timer = window.setTimeout(load, 15000);
+    }
+    if (typeof sdk.threads.list === 'function') void load();
+    return () => { controller.abort(); window.clearTimeout(timer); };
+  }, [showSides, lifecycle, sdk]);
+  const sideChats = useMemo(() => {
+    if (!showSides) return;
+    const rows = new Map(threads.map(t => [t.id, t]));
+    for (const t of sidebar) {
+      if (t.isHidden && t.originPluginId === 'side-chat' && (lifecycle === 'all' || t.isArchived === (lifecycle === 'archived'))) rows.set(t.id, t);
+    }
+    return sideChatsBySource([...rows.values()], order);
+  }, [threads, sidebar, showSides, lifecycle, order]);
+  return { order, toolbar, chooseSort, sideChats };
 }
 
 function RecentActivity({ activeThreadId, onNavigate }: PluginThreadListProps) {
   const rpc = useRpc<typeof rpcContract>();
   const folders = useFolders(rpc);
   const [filter, setFilter] = useState<"active" | "archived" | "all">("active");
-  const { order, toolbar } = useThreadToolbar('recent');
-  const filters = useStatusFilter();
-  const statusFilter = filters.value;
   const { threads, status, experimental_archived: archive } = experimental_useSidebarThreads({
     experimental_lifecycles: filter === "all" ? ["active", "archived"] : [filter],
   });
+  const { order, toolbar, sideChats } = useThreadToolbar('recent', filter, threads);
+  const filters = useStatusFilter(folders, activeThreadId, sideChats);
+  const statusFilter = filters.value;
+  const showDrafts = filter !== 'archived' && statusFilter === 'Drafts' && filters.newDrafts.length > 0;
   const { providers } = experimental_useProviders();
   const providersById = new Map(providers.map((provider) => [provider.id, provider]));
   const ordered = threads
     .filter((thread) => !thread.isHidden && (filter === "all" || thread.isArchived === (filter === "archived"))
-      && matchesStatus(thread, statusFilter, activeThreadId, filters.hidden, filters.drafts))
-    .sort((a, b) => Number(b.isPinned) - Number(a.isPinned) || order(a, b));
+      && matchesStatus(thread, statusFilter, activeThreadId, filters.hidden, filters.drafts));
+  if (statusFilter === 'Drafts') ordered.push(...filters.sideDrafts);
+  ordered.sort(pinsFirst(order));
+  const pins = new Map<string, PluginSidebarThread>();
+  for (const thread of threads) if (thread.isPinned && !thread.isHidden) pins.set(thread.id, thread);
+  const { hover, startPointer } = useThreadDrag(pins);
+  const rows = ordered.map(thread => (
+    <ThreadRow key={thread.id} thread={thread} providersById={providersById} sideChats={statusFilter === 'Drafts' ? undefined : sideChats}
+      activeThreadId={activeThreadId} drafts={filters.drafts} shortcut={!thread.isHidden} onNavigate={onNavigate}
+      drag={thread.isPinned ? { start: startPointer, side: hover?.id === thread.id && hover.zone !== 'inside' ? hover.zone : undefined } : undefined} />
+  ));
 
   return (
-    <section aria-label="Recent Activity" className="min-w-0 px-2 pb-3">
-      <ThreadSearch folders={folders} onNavigate={onNavigate} toolbar={<>
+    <section data-folder-list="" aria-label="Recent Activity" className="min-w-0 px-2 pb-3">
+      <ThreadSearch drafts={filters.drafts} folders={folders} onNavigate={onNavigate} toolbar={<>
+        {filters.newDrafts.includes(null) && <NewThreadPencil />}
         <select aria-label="Filter threads" value={filter}
           onChange={(event) => {
             const value = event.target.value;
@@ -1474,14 +1700,12 @@ function RecentActivity({ activeThreadId, onNavigate }: PluginThreadListProps) {
         {toolbar}
       </>}>
       {filter !== "archived" && <StatusFilter threads={threads} activeThreadId={activeThreadId} {...filters} />}
-      {ordered.map((thread) => (
-        <ThreadRow key={thread.id} thread={thread} provider={providersById.get(thread.providerId)}
-          active={thread.id === activeThreadId} shortcut onNavigate={onNavigate} />
-      ))}
+      {showDrafts && <NewDraftRows drafts={filters.newDrafts} onNavigate={onNavigate} />}
+      {rows}
       {(status === "error" || archive?.status === "error") && (
         <p role="status" className="px-1 text-xs">Could not load threads.</p>
       )}
-      {status === "ready" && ordered.length === 0 && !archive?.hasNextPage && (
+      {status === "ready" && !showDrafts && ordered.length === 0 && !archive?.hasNextPage && (
         <p className="px-1 py-1 text-xs text-subtle-foreground">No threads to show.</p>
       )}
       {archive?.hasNextPage && (
@@ -1528,6 +1752,8 @@ function CustomAgentPicker() {
 }
 
 export default definePluginApp((app) => {
+  app.composer?.customize?.({ id: 'new-draft', scopes: ['new-thread'],
+    banners: [{ id: 'track', chrome: 'bare', component: NewDraftObserver }] });
   app.slots.settingsSection({ id: 'organizer', component: OrganizerSettings });
   app.slots.navPanel({
     id: FOLDER_COMPOSER_PATH,
@@ -1593,7 +1819,7 @@ export default definePluginApp((app) => {
     description: "See the latest thread activity across projects.",
     component: RecentActivity,
   });
-  app.experimental_sidebarFooter.register({
+  app.experimental_sidebarFooter?.register({
     kind: "disclosure",
     id: "views",
     label: "Sidebar views",

@@ -90,18 +90,47 @@ test('filing uses the source or saved BB agent and removes hidden workers even f
   }
 });
 
-async function setup(records = []) {
+test('side titles use first turn context without a task, respect renames and support explicit regeneration', async () => {
+  const branch = { id: 'side', sourceThreadId: 'parent', originPluginId: 'side-chat', visibility: 'hidden', title: null };
+  const { events, sideTitle } = await setup([], {
+    providers: { list: async () => [{ id: 'provider', available: true, capabilities: { permissionModes: [] } }] },
+    threads: {
+      get: async ({ threadId }) => threadId === 'side' ? { ...branch } : { title: 'Parent context' },
+      conversationOutline: async ({ role }) => ({ items: role === 'user' ? [
+        { preview: 'First question', messageSeq: 1 }, { preview: 'Follow-up', messageSeq: 3 },
+      ] : [{ preview: 'First answer', messageSeq: 2 }] }),
+      spawn: async ({ prompt }) => {
+        assert.match(prompt, /First question.*First answer.*Parent context/);
+        assert.doesNotMatch(prompt, /Follow-up/);
+        setImmediate(() => events['experimental_thread.settled']({ thread: { id: 'worker' }, outcome: 'completed', lastAssistantText: '{"title":"Contextual summary"}' }));
+        return { id: 'worker' };
+      },
+      stop: async () => {}, delete: async () => ({ ok: true }),
+      update: async ({ title }) => { branch.title = title; },
+    },
+  });
+  events['thread.idle']({ thread: branch });
+  await new Promise(setImmediate);
+  await new Promise(setImmediate);
+  assert.equal(branch.title, 'Contextual summary');
+  branch.title = 'Manual';
+  assert.equal(await sideTitle({ threadId: 'side', regenerate: false }), 'Manual');
+  assert.equal(await sideTitle({ threadId: 'side', regenerate: true }), 'Contextual summary');
+});
+
+async function setup(records = [], sdk = null) {
   let stored = structuredClone(records);
   let rpc;
   const events = {};
   await plugin({
-    settings: { define: () => ({ get: async () => ({ autoFile: false }), onChange() {} }) },
+    sdk,
+    settings: { define: () => ({ get: async () => ({ autoFile: false, autoSideTitles: !!sdk }), onChange() {} }) },
     experimental_hooks: { on() {} },
     onDispose() {},
     events: { on(name, handler) { events[name] = handler; } },
     storage: {
       kv: {
-        get: async () => structuredClone(stored),
+        get: async key => key === 'organizerModel' ? { providerId: 'provider', model: 'model', reasoningLevel: '' } : structuredClone(stored),
         set: async (_key, value) => { stored = structuredClone(value); },
       },
     },

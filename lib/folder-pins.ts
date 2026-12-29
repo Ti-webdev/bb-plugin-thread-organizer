@@ -15,6 +15,11 @@ function comparePins(a: PinnedThread, b: PinnedThread): number {
   return (b.pinnedAt ?? 0) - (a.pinnedAt ?? 0);
 }
 
+export function pinsFirst<T extends PinnedThread>(order: (a: T, b: T) => number) {
+  return (a: T, b: T) => a.isPinned !== b.isPinned ? (a.isPinned ? -1 : 1)
+    : a.isPinned ? comparePins(a, b) : order(a, b);
+}
+
 export function sortedPins<T extends PinnedThread>(threads: readonly T[]): T[] {
   return threads.filter((thread) => thread.isPinned).sort(comparePins);
 }
