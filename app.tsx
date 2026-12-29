@@ -8,6 +8,7 @@ import {
   experimental_NewThreadComposer as NewThreadComposer,
   experimental_Icon as BbIcon,
   experimental_useProviders,
+  experimental_useActiveComposer,
   experimental_useSidebarNavigation,
   experimental_useSidebarThreads,
   experimental_useThreadRequests,
@@ -40,7 +41,7 @@ import { Icon } from "@/components/ui/icon";
 import { usePortalScopeProps } from "@/lib/portal-scope";
 import { cn } from "@/lib/utils";
 import { folderPins, foldersWithProjects, pinsFirst, projectMatches, projectPlacement, sortedPins } from "@/lib/folder-pins";
-import { availableStatuses, threadOrders, folderCounts, matchesStatus, sideChatsBySource, state } from "@/lib/status";
+import { availableStatuses, editedDraftId, threadOrders, folderCounts, matchesStatus, sideChatsBySource, state } from "@/lib/status";
 
 const COLLAPSED_KEY = "bb-plugin-simple-sidebar-folders:collapsed";
 const PINNED_GROUP = "view:pinned";
@@ -756,6 +757,39 @@ const pendingDrafts = new Set<string>();
 const visibleDrafts = new Set<string>();
 const draftEvents = new EventTarget();
 
+// Sent-message editors are not part of BB's sidebar drafts or useComposers().
+// Observe focus separately so typing doesn't re-render the entire thread list.
+const edits = new Map<string, { key: string; original: string; changed: boolean }>();
+function EditDraftObserver({ activeThreadId }: { activeThreadId: string | null }) {
+  const composer = experimental_useActiveComposer?.();
+  const edit = composer?.scope.kind === 'thread' && composer.key?.startsWith('sent-message:') ? composer : null;
+  const text = edit?.text;
+  const previous = useRef(edit);
+  useEffect(() => {
+    if (edit && edit.scope.kind === 'thread') {
+      previous.current = edit;
+      const id = edit.scope.threadId;
+      const prior = edits.get(id);
+      const original = prior?.key === edit.key ? prior.original : edit.text;
+      const changed = editedDraftId(edit, original) !== null;
+      if (prior?.key !== edit.key || prior.changed !== changed) {
+        edits.set(id, { key: edit.key, original, changed });
+        if (Boolean(prior?.changed) !== changed) draftEvents.dispatchEvent(new Event('change'));
+      }
+      return;
+    }
+    // A route switch can detach the editor without discarding the edit.
+    const last = previous.current;
+    if (!activeThreadId || !edits.has(activeThreadId)) return;
+    const frame = requestAnimationFrame(() => {
+      if (last?.key === edits.get(activeThreadId)?.key && last && !last.isEmpty) return;
+      if (edits.delete(activeThreadId)) draftEvents.dispatchEvent(new Event('change'));
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [activeThreadId, edit, text]);
+  return null;
+}
+
 function trackDraft(folderId: string, present: boolean) {
   if (present) {
     if (!visibleDrafts.has(folderId)) pendingDrafts.add(folderId);
@@ -1002,7 +1036,9 @@ function useStatusFilter(folders: Folder[], activeThreadId: string | null, sideC
   // explicit thread/project pairs; the pinned SDK only types the no-arg form.
   const sides = useMemo(() => sideChats ? [...sideChats.values()].flat() : [], [sideChats]);
   const sideIds = (useSidebarThreadDraftIds as (threads: PluginSidebarThread[]) => ReadonlySet<string>)(sides);
-  const drafts = sideIds.size ? new Set([...sidebarDrafts, ...sideIds]) : sidebarDrafts;
+  const drafts = new Set(sidebarDrafts);
+  for (const id of sideIds) drafts.add(id);
+  for (const [id, edit] of edits) if (edit.changed) drafts.add(id);
   const sideDrafts = sides.filter(chat => drafts.has(chat.id));
   return { value, onChange, hidden, setHidden, drafts, newDrafts, sideDrafts };
 }
@@ -1062,10 +1098,12 @@ interface SearchHit {
   projectId: string;
   title: string;
   isPinned: boolean;
-  snippet?: string;
+  message?: { text: string; sourceSeq: number | null };
 }
 
-function ThreadSearch({ folders, onNavigate, toolbar, children, drafts }: {
+function ThreadSearch({ folders, onNavigate, toolbar, filters, children, drafts, activeThreadId }: {
+  filters: ReactNode;
+  activeThreadId: string | null;
   drafts: ReadonlySet<string>;
   folders: Folder[]; onNavigate: () => void; toolbar: ReactNode; children: ReactNode;
 }) {
@@ -1091,7 +1129,7 @@ function ThreadSearch({ folders, onNavigate, toolbar, children, drafts }: {
           const hits = results.filter(({ thread }) => thread.visibility !== "hidden").map(({ thread, matches }) => ({
             id: thread.id, projectId: thread.projectId, title: thread.title ?? thread.titleFallback ?? thread.id,
             isPinned: thread.pinnedAt != null,
-            snippet: matches.find(match => match.sourceKind.endsWith("_message"))?.text,
+            message: matches.find(match => match.sourceKind.endsWith("_message")),
           }));
           return { label: key === "active" ? "Active" : "Archived", hits, more: total > results.length };
         }));
@@ -1113,13 +1151,16 @@ function ThreadSearch({ folders, onNavigate, toolbar, children, drafts }: {
   }
   const place = groups && projectPlacement(folders);
   return <>
-    <div className="my-1 flex items-center rounded-md border border-border bg-background p-0.5 focus-within:ring-1 focus-within:ring-primary">
-      <input type="search" value={text} placeholder="Search threads" aria-label="Search active and archived threads"
-        className="min-w-0 flex-1 bg-transparent px-1.5 py-1 text-xs outline-none"
-        onChange={event => setText(event.target.value)} onKeyDown={event => {
-          if (event.key === "Escape") { event.stopPropagation(); setText(""); }
-        }} />
-      <div className="flex shrink-0 items-center border-l border-border pl-0.5">{toolbar}</div>
+    <div className="sticky top-0 z-10 flow-root bg-sidebar">
+      <div className="my-1 flex items-center rounded-md border border-border bg-background p-0.5 focus-within:ring-1 focus-within:ring-primary">
+        <input type="search" value={text} placeholder="Search threads" aria-label="Search active and archived threads"
+          className="min-w-0 flex-1 bg-transparent px-1.5 py-1 text-xs outline-none"
+          onChange={event => setText(event.target.value)} onKeyDown={event => {
+            if (event.key === "Escape") { event.stopPropagation(); setText(""); }
+          }} />
+        <div className="flex shrink-0 items-center border-l border-border pl-0.5">{toolbar}</div>
+      </div>
+      {!query && filters}
     </div>
     {!query ? children : failed ? <p role="alert">Search failed.</p>
       : !groups ? <p role="status">Searching…</p>
@@ -1131,14 +1172,18 @@ function ThreadSearch({ folders, onNavigate, toolbar, children, drafts }: {
             const owner = owners.get(hit.id) ?? place?.(hit.projectId, hit.title)?.id;
             return <button key={hit.id} type="button" className="block w-full rounded-md p-1 text-left hover:bg-state-hover"
               draggable onDragStart={event => startThreadDrag(event, hit.id)}
-              onClick={() => { navigate.toThread(hit.id); setText(""); onNavigate(); }}>
+              onClick={() => {
+                navigate.toThread(hit.id, { messageSeq: hit.message?.sourceSeq ?? undefined });
+                setText("");
+                onNavigate();
+              }}>
               <span className="flex items-center gap-1 font-medium">
                 {generated && <TopicIcon name={hit.title} />}
                 {hit.isPinned && <PinIcon />}
-                {drafts.has(hit.id) && <DraftIcon />}
+                {hit.id !== activeThreadId && drafts.has(hit.id) && <DraftIcon />}
                 <span className="truncate">{hit.title}</span>
               </span>
-              {hit.snippet && <span className="line-clamp-2 break-words">{hit.snippet}</span>}
+              {hit.message && <span className="line-clamp-2 break-words">{hit.message.text}</span>}
               <span className="block truncate text-subtle-foreground">{owner ? paths.get(owner) : "Unfiled"}</span>
             </button>;
           })}
@@ -1350,10 +1395,11 @@ function SidebarFolders({ activeThreadId, onNavigate }: PluginThreadListProps) {
 
   return (
     <div data-folder-list="" className="min-w-0 space-y-2 px-2 pb-3" aria-label="Thread Organizer" onDragEnd={endDrag}>
-      <ThreadSearch drafts={filters.drafts} folders={savedFolders} onNavigate={onNavigate} toolbar={<>
+      <EditDraftObserver activeThreadId={activeThreadId} />
+      <ThreadSearch activeThreadId={activeThreadId} drafts={filters.drafts} folders={savedFolders} onNavigate={onNavigate}
+        filters={<StatusFilter threads={activeThreads} activeThreadId={activeThreadId} {...filters} />} toolbar={<>
         {filters.newDrafts.includes(null) && <NewThreadPencil />}{toolbar}
       </>}>
-      <StatusFilter threads={activeThreads} activeThreadId={activeThreadId} {...filters} />
       {status === "ready" && filtering && !matching.length && !showDrafts && (
         <p role="status" className="px-1 text-xs text-subtle-foreground">No threads match the selected statuses.</p>
       )}
@@ -1684,7 +1730,9 @@ function RecentActivity({ activeThreadId, onNavigate }: PluginThreadListProps) {
 
   return (
     <section data-folder-list="" aria-label="Recent Activity" className="min-w-0 px-2 pb-3">
-      <ThreadSearch drafts={filters.drafts} folders={folders} onNavigate={onNavigate} toolbar={<>
+      <EditDraftObserver activeThreadId={activeThreadId} />
+      <ThreadSearch activeThreadId={activeThreadId} drafts={filters.drafts} folders={folders} onNavigate={onNavigate}
+        filters={filter !== "archived" && <StatusFilter threads={threads} activeThreadId={activeThreadId} {...filters} />} toolbar={<>
         {filters.newDrafts.includes(null) && <NewThreadPencil />}
         <select aria-label="Filter threads" value={filter}
           onChange={(event) => {
@@ -1699,7 +1747,6 @@ function RecentActivity({ activeThreadId, onNavigate }: PluginThreadListProps) {
         </select>
         {toolbar}
       </>}>
-      {filter !== "archived" && <StatusFilter threads={threads} activeThreadId={activeThreadId} {...filters} />}
       {showDrafts && <NewDraftRows drafts={filters.newDrafts} onNavigate={onNavigate} />}
       {rows}
       {(status === "error" || archive?.status === "error") && (

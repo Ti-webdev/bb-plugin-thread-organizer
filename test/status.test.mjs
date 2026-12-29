@@ -1,6 +1,14 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { state, attentionFirst, availableStatuses, folderCounts, matchesStatus, sideChatsBySource, threadOrders } from '../lib/status.ts';
+import { state, attentionFirst, availableStatuses, editedDraftId, folderCounts, matchesStatus, sideChatsBySource, threadOrders } from '../lib/status.ts';
+
+test('only a changed, nonempty sent-message edit marks its thread as a draft', () => {
+  const edit = { scope: { kind: 'thread', threadId: 't' }, key: 'sent-message:t:1', text: 'new', isEmpty: false };
+  assert.equal(editedDraftId(edit, 'old'), 't');
+  assert.equal(editedDraftId(edit, 'new'), null);
+  assert.equal(editedDraftId({ ...edit, text: '', isEmpty: true }, 'old'), null);
+  assert.equal(editedDraftId({ ...edit, key: 'thread:t' }, 'old'), null);
+});
 
 test('side chats follow their fork source, excluding workers and visible forks', () => {
   const side = { id: 'a', isHidden: true, originPluginId: 'side-chat', sourceThreadId: 'main', parentThreadId: null };

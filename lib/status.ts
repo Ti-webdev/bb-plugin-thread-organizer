@@ -1,4 +1,4 @@
-import type { PluginSidebarThread as Thread } from '@get-bb/plugin-sdk/app';
+import type { PluginComposerApi, PluginSidebarThread as Thread } from '@get-bb/plugin-sdk/app';
 import type { Folder } from '../server';
 
 const waiting = { label: 'Awaiting input', color: '#e59a15', priority: 0, running: false };
@@ -11,6 +11,13 @@ const queued = { ...idle, label: 'Queued' };
 const unread = { ...done, label: 'Unread' };
 
 const activeStatuses = [working, waiting, host, queued, error, done, unread, idle];
+
+// BB exposes the sent-message editor as a thread composer with a per-edit key.
+export function editedDraftId(editor: Pick<PluginComposerApi, 'scope' | 'key' | 'text' | 'isEmpty'>, original: string) {
+  const { scope, key } = editor;
+  if (scope.kind !== 'thread' || !key?.startsWith(`sent-message:${scope.threadId}:`)) return null;
+  return !editor.isEmpty && editor.text !== original ? scope.threadId : null;
+}
 
 export function availableStatuses(threads: readonly Thread[], selected: string) {
   const present = new Set<string>();

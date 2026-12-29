@@ -21,7 +21,11 @@ Requires BB 0.51 or later and BB Plugin SDK 0.6.216 or later. No custom BB build
 
 ## Use
 
-A pencil on the right marks an unsent draft on this device. Hover or select the chat to see its actions instead. In Thread Organizer settings, choose **Agent**, **Generated** or **Hidden** for chat icons. Enable **Generate folder icons** separately. **Generated icon style** applies to both: Outline (Hugeicons), Color (Flat Color Icons) or Emoji. Topics are matched locally using English and Russian keywords. Unmatched chats use a speech bubble; unmatched folders get a consistent symbol based on their name.
+Search and status filters stay at the top while you scroll in either view. When BB supplies a message number, clicking the preview takes you to that message. Otherwise BB opens the thread normally.
+
+A pencil marks drafts in other chats, never the open one. On hosts that expose the active message editor, changing a sent message also marks the chat after you switch away. The plugin does not save or send the edit.
+
+In Thread Organizer settings, choose **Agent**, **Generated** or **Hidden** for chat icons. Enable **Generate folder icons** separately. **Generated icon style** applies to both: Outline (Hugeicons), Color (Flat Color Icons) or Emoji. Topics are matched locally using English and Russian keywords. Unmatched chats use a speech bubble; unmatched folders get a consistent symbol based on their name.
 After you switch chats, a pencil marks **New thread** in BB’s built-in navigation or replaces **+** on the destination folder. It stays until you clear or send the draft in this window. Open the **Drafts** filter to resume any new thread draft, including with custom navigation. No thread is created until you send.
 
 The pencil beside **All** appears when another chat or a new thread has a draft. Click it to show drafts, or click it again to clear the filter. **Last activity** uses the latest attention event or status change for both root and child threads, not read or rename times.

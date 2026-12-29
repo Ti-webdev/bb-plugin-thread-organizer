@@ -1,12 +1,11 @@
 ## See which threads need you
 
-A pencil marks drafts. Choose agent icons, hide them or use local topic icons (Outline, Color or Emoji). Folder icons are optional.
+A pencil marks drafts in other chats, including unsent edits on supported hosts. Choose agent icons, local topic icons or no icons.
 When another chat has a draft, click the pencil next to **All** to show only chats with drafts. **Last activity** includes status changes for both top-level and child threads.
 
 Collapsed folders count running threads and items that need attention, including
 those in subfolders. Questions and errors appear first by default. Filter by status or
-hide a status while keeping your current thread visible. Search titles and
-messages across active and archived threads to find a conversation and its folder.
+hide a status while keeping your current thread visible. Search and filters stay visible as you scroll. Click a match to jump to the message when BB provides its location.
 
 ## Keep work organized by topic
 
