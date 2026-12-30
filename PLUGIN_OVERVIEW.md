@@ -49,7 +49,7 @@ Only unfiled and project-root chats are eligible. No scheduled scan. Failed requ
 
 ## Side chats
 
-On standard BB, turn on **Side chats** to see branches from the Side Chat plugin. **Generate side chat titles** and **Regenerate side chat title** send question and reply previews, parent and previous titles to the selected agent. Usage may incur charges.
+Drag a **Side Chat** branch into BB’s editor to mention it. **Generate side chat titles** runs on the first prompt. **Regenerate side chat title** sends the first question and available reply, or an unsent draft if no prompt was sent, plus parent and previous titles to the selected agent. Usage may incur charges.
 
 ## Requirements
 

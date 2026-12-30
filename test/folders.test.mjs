@@ -92,16 +92,17 @@ test('filing uses the source or saved BB agent and removes hidden workers even f
 
 test('side titles use first turn context without a task, respect renames and support explicit regeneration', async () => {
   const branch = { id: 'side', sourceThreadId: 'parent', originPluginId: 'side-chat', visibility: 'hidden', title: null };
+  let sent = false;
+  const prompts = [];
   const { events, sideTitle } = await setup([], {
     providers: { list: async () => [{ id: 'provider', available: true, capabilities: { permissionModes: [] } }] },
     threads: {
       get: async ({ threadId }) => threadId === 'side' ? { ...branch } : { title: 'Parent context' },
-      conversationOutline: async ({ role }) => ({ items: role === 'user' ? [
+      conversationOutline: async ({ role }) => ({ items: !sent ? [] : role === 'user' ? [
         { preview: 'First question', messageSeq: 1 }, { preview: 'Follow-up', messageSeq: 3 },
       ] : [{ preview: 'First answer', messageSeq: 2 }] }),
       spawn: async ({ prompt }) => {
-        assert.match(prompt, /First question.*First answer.*Parent context/);
-        assert.doesNotMatch(prompt, /Follow-up/);
+        prompts.push(prompt);
         setImmediate(() => events['experimental_thread.settled']({ thread: { id: 'worker' }, outcome: 'completed', lastAssistantText: '{"title":"Contextual summary"}' }));
         return { id: 'worker' };
       },
@@ -109,13 +110,24 @@ test('side titles use first turn context without a task, respect renames and sup
       update: async ({ title }) => { branch.title = title; },
     },
   });
-  events['thread.idle']({ thread: branch });
+  await assert.rejects(sideTitle({ threadId: 'side', regenerate: true, draft: '  ' }), /enter a draft/);
+  await assert.rejects(sideTitle({ threadId: 'side', regenerate: false, draft: 'Private draft' }), /enter a draft/);
+  assert.equal(await sideTitle({ threadId: 'side', regenerate: true, draft: 'Private draft' }), 'Contextual summary');
+  assert.match(prompts[0], /Private draft.*Parent context/);
+  branch.title = null;
+  sent = true;
+  events['thread.active']({ thread: branch });
   await new Promise(setImmediate);
   await new Promise(setImmediate);
   assert.equal(branch.title, 'Contextual summary');
+  assert.match(prompts[1], /First question.*Parent context/);
+  assert.doesNotMatch(prompts[1], /First answer|Follow-up/);
+  events['thread.idle']({ thread: branch });
   branch.title = 'Manual';
   assert.equal(await sideTitle({ threadId: 'side', regenerate: false }), 'Manual');
-  assert.equal(await sideTitle({ threadId: 'side', regenerate: true }), 'Contextual summary');
+  assert.equal(await sideTitle({ threadId: 'side', regenerate: true, draft: 'Private draft' }), 'Contextual summary');
+  assert.match(prompts[2], /First question.*First answer.*Parent context/);
+  assert.doesNotMatch(prompts[2], /Private draft|Follow-up/);
 });
 
 async function setup(records = [], sdk = null) {

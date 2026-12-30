@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { DragEvent, KeyboardEvent as ReactKeyboardEvent, ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { HugeiconsIcon } from '@hugeicons/react';
@@ -31,6 +31,7 @@ import {
 } from "@get-bb/plugin-sdk/app";
 import type {
   ExperimentalSidebarFooterDisclosureProps,
+  PluginComposerApi,
   PluginSidebarThread,
   PluginNavPanelProps,
   PluginThreadListProps,
@@ -759,9 +760,14 @@ const draftEvents = new EventTarget();
 
 // Sent-message editors are not part of BB's sidebar drafts or useComposers().
 // Observe focus separately so typing doesn't re-render the entire thread list.
+let activeComposer: PluginComposerApi | null = null;
 const edits = new Map<string, { key: string; original: string; changed: boolean }>();
 function EditDraftObserver({ activeThreadId }: { activeThreadId: string | null }) {
   const composer = experimental_useActiveComposer?.();
+  useLayoutEffect(() => {
+    activeComposer = composer ?? null;
+    return () => { activeComposer = null; };
+  }, [composer]);
   const edit = composer?.scope.kind === 'thread' && composer.key?.startsWith('sent-message:') ? composer : null;
   const text = edit?.text;
   const previous = useRef(edit);
@@ -797,6 +803,20 @@ function trackDraft(folderId: string, present: boolean) {
   }
   pendingDrafts.delete(folderId);
   if (visibleDrafts.delete(folderId)) draftEvents.dispatchEvent(new Event('change'));
+}
+
+// Keep a live BB handle, not a copy of unsent text, when a side panel closes.
+const threadDrafts = new Map<string, PluginComposerApi>();
+function ThreadDraftObserver() {
+  const composer = useComposer();
+  const empty = composer.isEmpty;
+  useEffect(() => {
+    if (composer.scope.kind !== 'thread') return;
+    const id = composer.scope.threadId;
+    if (empty) threadDrafts.delete(id);
+    else threadDrafts.set(id, composer);
+  }, [composer, empty]);
+  return null;
 }
 
 function NewDraftObserver() {
@@ -867,6 +887,67 @@ function DraftIcon() {
   </span>;
 }
 
+// BB has no sidebar entry (and thus no split/mention gesture) for hidden branches.
+function startSideMention(down: React.PointerEvent<HTMLElement>, thread: PluginSidebarThread) {
+  if (!down.isPrimary || down.button !== 0 || down.pointerType === 'touch') return;
+  const doc = down.currentTarget.ownerDocument;
+  const controller = new AbortController();
+  const options = { capture: true, signal: controller.signal };
+  const source = down.currentTarget;
+  const cursor = doc.createElement('style');
+  cursor.textContent = 'body, body * { cursor: grabbing !important; }';
+  let highlight: Animation | undefined;
+  let editor: HTMLElement | null = null;
+  const cancel = () => {
+    controller.abort();
+    cursor.remove();
+    highlight?.cancel();
+  };
+  const track = (event: PointerEvent) => {
+    if (event.pointerId !== down.pointerId) return;
+    const { clientX: x, clientY: y } = event;
+    if (!source.isConnected) return cancel();
+    if (!cursor.isConnected && event.type === 'pointermove') {
+      if (Math.hypot(x - down.clientX, y - down.clientY) < 5) return;
+      doc.head.append(cursor);
+    }
+    const box = doc.elementFromPoint(x, y)?.closest('[data-app-composer] [data-promptbox]');
+    const next = box?.querySelector<HTMLElement>('[contenteditable="true"]') ?? null;
+    if (event.type === 'pointermove') {
+      if (next === editor) return;
+      editor = next;
+      highlight?.cancel();
+      if (editor) highlight = box?.animate([{ outline: '2px solid var(--primary)' }], { fill: 'forwards' });
+      return;
+    }
+    cancel();
+    if (!next) return;
+    next.focus({ preventScroll: true });
+    const point = doc.caretPositionFromPoint?.(x, y);
+    if (point && next.contains(point.offsetNode)) doc.getSelection()?.collapse(point.offsetNode, point.offset);
+    else {
+      const range = doc.caretRangeFromPoint?.(x, y);
+      if (range && next.contains(range.startContainer)) doc.getSelection()?.collapse(range.startContainer, range.startOffset);
+    }
+    // BB switches the active handle on focus, including for sent-message editors.
+    requestAnimationFrame(() => {
+      if (doc.activeElement !== next || !next.isContentEditable) return;
+      try {
+        if (!activeComposer?.insert) throw new Error('This editor cannot insert thread mentions.');
+        const caret = doc.getSelection();
+        const following = caret?.anchorNode?.nodeType === Node.TEXT_NODE ? caret.anchorNode.textContent?.[caret.anchorOffset] : '';
+        activeComposer.insert([{ kind: 'thread', threadId: thread.id, label: thread.displayTitle,
+          from: 0, to: `@thread:${thread.id}`.length }, following && /\s/.test(following) ? '' : ' ']);
+      } catch (error) { report(error); }
+    });
+  };
+  window.addEventListener('pointermove', track, options);
+  window.addEventListener('pointerup', track, options);
+  window.addEventListener('pointercancel', cancel, options);
+  window.addEventListener('blur', cancel, { signal: controller.signal });
+  window.addEventListener('keydown', event => { if (event.key === 'Escape') cancel(); }, options);
+}
+
 function ThreadRow({
   thread, providersById, activeThreadId, sideChats, drafts, shortcut, onNavigate, drag,
 }: {
@@ -883,6 +964,8 @@ function ThreadRow({
   const sdk = useSdk();
   const rpc = useRpc<typeof rpcContract>();
   const { splitProps } = experimental_useSidebarThreadSplit(thread.id);
+  const sideMention = !splitProps.onPointerDown && thread.originPluginId === 'side-chat' && thread.isHidden;
+  const nativeDrag = !drag && !splitProps.onPointerDown && !sideMention;
   const icon = useSettings().values?.chatIcon;
   const hoverSide = drag?.side;
   const provider = providersById.get(thread.providerId);
@@ -894,13 +977,14 @@ function ThreadRow({
         hoverSide && "after:pointer-events-none after:absolute after:inset-x-0 after:h-0.5 after:bg-primary",
         hoverSide === "before" ? "after:top-0" : "after:bottom-0")}
       data-thread-row={thread.id}
-      draggable={!drag}
+      draggable={nativeDrag}
       onPointerDown={event => {
         if ((event.target as Element).closest('button')) return;
+        if (sideMention) return startSideMention(event, thread);
         drag?.start(event, thread.id);
         splitProps.onPointerDown?.(event);
       }}
-      onDragStart={event => drag ? event.preventDefault() : startThreadDrag(event, thread.id)}
+      onDragStart={event => nativeDrag ? startThreadDrag(event, thread.id) : event.preventDefault()}
     >
       {icon === 'Generated' ? <TopicIcon name={thread.displayTitle} /> : icon !== 'Hidden' && (
         <ProviderIcon providerKind="agent" provider={provider ?? { id: thread.providerId }}
@@ -951,8 +1035,16 @@ function ThreadRow({
         inline={thread.originPluginId === 'side-chat' && thread.isHidden && !thread.isArchived ? [{
           key: 'side-title', group: experimental_THREAD_ACTION_GROUPS.organize,
           action: { label: 'Regenerate side chat title', icon: 'SideChat', async run() {
-            try { await rpc.call('sideTitle', { threadId: thread.id, regenerate: true }); }
-            catch (error) { report(error); }
+            try {
+              const threadId = thread.id;
+              const composer = threadDrafts.get(threadId);
+              let draft: string | undefined;
+              if (composer?.scope.kind === 'thread' && composer.scope.threadId === threadId && !composer.isEmpty) {
+                const history = await sdk.threads.conversationOutline({ threadId, role: 'user' });
+                if (!history.items.length) draft = composer.text.trim().slice(0, 1200);
+              }
+              await rpc.call('sideTitle', { threadId, regenerate: true, draft });
+            } catch (error) { report(error); }
           } },
         }] : undefined}
         trigger={(props) => (
@@ -1801,6 +1893,8 @@ function CustomAgentPicker() {
 export default definePluginApp((app) => {
   app.composer?.customize?.({ id: 'new-draft', scopes: ['new-thread'],
     banners: [{ id: 'track', chrome: 'bare', component: NewDraftObserver }] });
+  app.composer?.customize?.({ id: 'title-draft', scopes: ['thread'],
+    banners: [{ id: 'track', chrome: 'bare', component: ThreadDraftObserver }] });
   app.slots.settingsSection({ id: 'organizer', component: OrganizerSettings });
   app.slots.navPanel({
     id: FOLDER_COMPOSER_PATH,
