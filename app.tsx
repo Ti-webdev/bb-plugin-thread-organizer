@@ -42,7 +42,7 @@ import { Icon } from "@/components/ui/icon";
 import { usePortalScopeProps } from "@/lib/portal-scope";
 import { cn } from "@/lib/utils";
 import { folderPins, foldersWithProjects, pinsFirst, projectMatches, projectPlacement, sortedPins } from "@/lib/folder-pins";
-import { availableStatuses, editedDraftId, threadOrders, folderCounts, matchesStatus, sideChatsBySource, state } from "@/lib/status";
+import { availableStatuses, editedDraftId, threadOrders, folderCounts, matchesStatus, groupSwarm, sideChatsBySource, state } from "@/lib/status";
 
 const COLLAPSED_KEY = "bb-plugin-simple-sidebar-folders:collapsed";
 const PINNED_GROUP = "view:pinned";
@@ -949,12 +949,14 @@ function startSideMention(down: React.PointerEvent<HTMLElement>, thread: PluginS
 }
 
 function ThreadRow({
-  thread, providersById, activeThreadId, sideChats, drafts, shortcut, onNavigate, drag,
+  thread, providersById, activeThreadId, sideChats, swarms, drafts, shortcut, onNavigate, drag, nestedSwarm = false,
 }: {
   thread: PluginSidebarThread;
   providersById: ReadonlyMap<string, PluginProvidersState["providers"][number]>;
   activeThreadId: string | null;
   sideChats?: ReadonlyMap<string, PluginSidebarThread[]>;
+  swarms?: ReadonlyMap<string, PluginSidebarThread[]>;
+  nestedSwarm?: boolean;
   drafts: ReadonlySet<string>;
   shortcut: boolean;
   onNavigate: () => void;
@@ -968,6 +970,11 @@ function ThreadRow({
   const nativeDrag = !drag && !splitProps.onPointerDown && !sideMention;
   const icon = useSettings().values?.chatIcon;
   const hoverSide = drag?.side;
+  const [expanded, setExpanded] = useState(false);
+  const swarm = swarms?.get(thread.id);
+  const label = nestedSwarm ? thread.displayTitle.replace(/^Swarm\s*·\s*(?=\S)/, '') : thread.displayTitle;
+  const activeMember = swarm?.find(t => t.id === activeThreadId)?.id;
+  useEffect(() => { if (activeMember) setExpanded(true); }, [activeMember]);
   const provider = providersById.get(thread.providerId);
   const active = activeThreadId === thread.id;
   return (<>
@@ -1001,7 +1008,7 @@ function ThreadRow({
       <a
         href={thread.href}
         draggable={false}
-        title={thread.displayTitle}
+        title={label}
         aria-current={active ? "page" : undefined}
         data-sidebar-thread-shortcut-target={shortcut ? "" : undefined}
         data-sidebar-thread-id={shortcut ? thread.id : undefined}
@@ -1013,8 +1020,15 @@ function ThreadRow({
           onNavigate();
         }}
       >
-        {thread.displayTitle}
+        {label}
       </a>
+      {swarm && <button type="button" aria-expanded={expanded} aria-label={`Swarm: ${thread.displayTitle} (${swarm.length})`}
+        title={expanded ? 'Hide swarm chats' : 'Show swarm chats'} onClick={() => setExpanded(!expanded)}
+        className={cn('inline-flex shrink-0 cursor-pointer items-center rounded px-1 text-xs hover:bg-state-hover',
+          swarm.some(t => state(t).running) ? 'text-blue-500' : 'text-subtle-foreground')}>
+        <Icon name="ChevronRight" className={cn('size-3', expanded && 'rotate-90')} aria-hidden="true" />
+        Swarm {swarm.length}
+      </button>}
       <StatusBadge thread={thread} />
       {!active && drafts.has(thread.id) && (
         <span className="pointer-events-none absolute right-1.5 flex group-hover/thread:hidden group-focus-within/thread:hidden pointer-coarse:right-7">
@@ -1043,7 +1057,7 @@ function ThreadRow({
                 const history = await sdk.threads.conversationOutline({ threadId, role: 'user' });
                 if (!history.items.length) draft = composer.text.trim().slice(0, 1200);
               }
-              await rpc.call('sideTitle', { threadId, regenerate: true, draft });
+              await rpc.call('sideTitle', { threadId, regenerate: true, ...(draft ? { draft } : {}) });
             } catch (error) { report(error); }
           } },
         }] : undefined}
@@ -1056,13 +1070,14 @@ function ThreadRow({
         )}
       />
     </div>
-    {sideChats?.get(thread.id)?.map((child, i, siblings) => (
+    {(expanded && swarm ? swarm.concat(sideChats?.get(thread.id) ?? []) : sideChats?.get(thread.id))?.map((child, i, siblings) => (
       <div key={child.id} className="relative ml-2 pl-3">
         <span aria-hidden="true" className={cn('pointer-events-none absolute left-0 top-0 border-l border-dashed border-subtle-foreground/60',
           i === siblings.length - 1 ? 'h-3' : 'bottom-0')} />
         <span aria-hidden="true" className="pointer-events-none absolute left-0 top-3 w-3 border-t border-dashed border-subtle-foreground/60" />
         <ThreadRow thread={child} providersById={providersById} activeThreadId={activeThreadId}
-          sideChats={sideChats} drafts={drafts} shortcut={false} onNavigate={onNavigate} />
+          nestedSwarm={child.originPluginId === 'swarm'}
+          sideChats={sideChats} swarms={swarms} drafts={drafts} shortcut={false} onNavigate={onNavigate} />
       </div>
     ))}
   </>);
@@ -1385,19 +1400,21 @@ function SidebarFolders({ activeThreadId, onNavigate }: PluginThreadListProps) {
   const [menu, setMenu] = useState<MenuState | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [namingParent, setNamingParent] = useState<string | null>(null);
-  const { order, toolbar, chooseSort, sideChats } = useThreadToolbar('folders', 'active', threads);
+  const { order, toolbar, chooseSort, sideChats, sides } = useThreadToolbar('folders', 'active', threads);
   const [draggedFolder, setDraggedFolder] = useState<Folder | null>(null);
   const { requestArchive } = experimental_useThreadRequests();
   const archiveDialog = useRef<HTMLDialogElement>(null);
   const [archiveTarget, setArchiveTarget] = useState<{ name: string; ids: string[] } | null>(null);
 
-  const activeThreads = threads.filter((thread) => !thread.isArchived && !thread.isHidden);
+  const visible = threads.filter((thread) => !thread.isArchived && !thread.isHidden);
   const filters = useStatusFilter(savedFolders, activeThreadId, sideChats);
   const statusFilter = filters.value;
   const filtering = !!statusFilter || filters.hidden.length > 0;
   const showDrafts = statusFilter === 'Drafts';
   const hideEmpty = useSettings().values?.hideEmptyFolders === true;
-  const matching = filtering ? activeThreads.filter((t) => matchesStatus(t, statusFilter, activeThreadId, filters.hidden, filters.drafts)) : activeThreads;
+  const matches = (t: PluginSidebarThread) => matchesStatus(t, statusFilter, activeThreadId, filters.hidden, filters.drafts);
+  const { roots: activeThreads, children, ancestors } = groupSwarm(visible, sides, matches, order);
+  const matching = filtering ? activeThreads.filter(t => matches(t) || ancestors.has(t.id)) : activeThreads;
   const byId = new Map(matching.map((thread) => [thread.id, thread]));
   const activeById = filtering ? new Map(activeThreads.map(t => [t.id, t])) : byId;
   const byProject = new Map(projects.map((project) => [project.id, project]));
@@ -1480,6 +1497,7 @@ function SidebarFolders({ activeThreadId, onNavigate }: PluginThreadListProps) {
     const side = hover?.id === thread.id && hover.zone !== 'inside' && hover.folderId === folderId ? hover.zone : undefined;
     return (
       <ThreadRow key={thread.id} thread={thread} providersById={providersById} sideChats={showDrafts ? undefined : sideChats}
+        swarms={children}
         activeThreadId={activeThreadId} drafts={filters.drafts} shortcut={shortcut} onNavigate={onNavigate}
         drag={{ start: startPointer, side }} />
     );
@@ -1489,7 +1507,7 @@ function SidebarFolders({ activeThreadId, onNavigate }: PluginThreadListProps) {
     <div data-folder-list="" className="min-w-0 space-y-2 px-2 pb-3" aria-label="Thread Organizer" onDragEnd={endDrag}>
       <EditDraftObserver activeThreadId={activeThreadId} />
       <ThreadSearch activeThreadId={activeThreadId} drafts={filters.drafts} folders={savedFolders} onNavigate={onNavigate}
-        filters={<StatusFilter threads={activeThreads} activeThreadId={activeThreadId} {...filters} />} toolbar={<>
+        filters={<StatusFilter threads={visible} activeThreadId={activeThreadId} {...filters} />} toolbar={<>
         {filters.newDrafts.includes(null) && <NewThreadPencil />}{toolbar}
       </>}>
       {status === "ready" && filtering && !matching.length && !showDrafts && (
@@ -1738,13 +1756,18 @@ function useThreadToolbar(view: 'folders' | 'recent', lifecycle: 'active' | 'arc
   );
   const order = threadOrders[sort];
   // BB's sidebar bootstrap omits hidden forks. Request only Side Chat's own threads.
+  const needSides = showSides || sidebar.some(t => t.originPluginId === 'swarm');
   const sdk = useSdk();
   const [threads, setThreads] = useState<PluginSidebarThread[]>([]);
+  const [titleRevision, setTitleRevision] = useState(0);
+  useRealtime('side-title-changed', () => {
+    if (needSides) setTitleRevision(n => n + 1);
+  });
+  useEffect(() => { setThreads([]); }, [needSides, lifecycle]);
   useEffect(() => {
-    if (!showSides) return;
+    if (!needSides) return;
     const controller = new AbortController();
     const { signal } = controller;
-    setThreads([]);
     const refresh = async () => {
       const rows: PluginSidebarThread[] = [];
       const limit = 100;
@@ -1775,22 +1798,23 @@ function useThreadToolbar(view: 'folders' | 'recent', lifecycle: 'active' | 'arc
       catch (error) {
         if (signal.aborted) return;
         report(error);
-        return;
       }
       if (!signal.aborted) timer = window.setTimeout(load, 15000);
     }
     if (typeof sdk.threads.list === 'function') void load();
     return () => { controller.abort(); window.clearTimeout(timer); };
-  }, [showSides, lifecycle, sdk]);
-  const sideChats = useMemo(() => {
-    if (!showSides) return;
+  }, [needSides, lifecycle, sdk, titleRevision]);
+  const sides = useMemo(() => {
     const rows = new Map(threads.map(t => [t.id, t]));
     for (const t of sidebar) {
-      if (t.isHidden && t.originPluginId === 'side-chat' && (lifecycle === 'all' || t.isArchived === (lifecycle === 'archived'))) rows.set(t.id, t);
+      if (!t.isHidden || t.originPluginId !== 'side-chat' || (lifecycle !== 'all' && t.isArchived !== (lifecycle === 'archived'))) continue;
+      const loaded = rows.get(t.id);
+      if (!loaded || t.updatedAt > loaded.updatedAt) rows.set(t.id, t);
     }
-    return sideChatsBySource([...rows.values()], order);
-  }, [threads, sidebar, showSides, lifecycle, order]);
-  return { order, toolbar, chooseSort, sideChats };
+    return [...rows.values()];
+  }, [threads, sidebar, lifecycle]);
+  const sideChats = useMemo(() => showSides ? sideChatsBySource(sides, order) : undefined, [sides, showSides, order]);
+  return { order, toolbar, chooseSort, sideChats, sides };
 }
 
 function RecentActivity({ activeThreadId, onNavigate }: PluginThreadListProps) {
@@ -1800,15 +1824,16 @@ function RecentActivity({ activeThreadId, onNavigate }: PluginThreadListProps) {
   const { threads, status, experimental_archived: archive } = experimental_useSidebarThreads({
     experimental_lifecycles: filter === "all" ? ["active", "archived"] : [filter],
   });
-  const { order, toolbar, sideChats } = useThreadToolbar('recent', filter, threads);
+  const { order, toolbar, sideChats, sides } = useThreadToolbar('recent', filter, threads);
   const filters = useStatusFilter(folders, activeThreadId, sideChats);
   const statusFilter = filters.value;
   const showDrafts = filter !== 'archived' && statusFilter === 'Drafts' && filters.newDrafts.length > 0;
   const { providers } = experimental_useProviders();
   const providersById = new Map(providers.map((provider) => [provider.id, provider]));
-  const ordered = threads
-    .filter((thread) => !thread.isHidden && (filter === "all" || thread.isArchived === (filter === "archived"))
-      && matchesStatus(thread, statusFilter, activeThreadId, filters.hidden, filters.drafts));
+  const visible = threads.filter(t => !t.isHidden && (filter === 'all' || t.isArchived === (filter === 'archived')));
+  const matches = (t: PluginSidebarThread) => matchesStatus(t, statusFilter, activeThreadId, filters.hidden, filters.drafts);
+  const { roots, children, ancestors } = groupSwarm(visible, sides, matches, order);
+  const ordered = roots.filter(t => matches(t) || ancestors.has(t.id));
   if (statusFilter === 'Drafts') ordered.push(...filters.sideDrafts);
   ordered.sort(pinsFirst(order));
   const pins = new Map<string, PluginSidebarThread>();
@@ -1816,6 +1841,7 @@ function RecentActivity({ activeThreadId, onNavigate }: PluginThreadListProps) {
   const { hover, startPointer } = useThreadDrag(pins);
   const rows = ordered.map(thread => (
     <ThreadRow key={thread.id} thread={thread} providersById={providersById} sideChats={statusFilter === 'Drafts' ? undefined : sideChats}
+      swarms={children}
       activeThreadId={activeThreadId} drafts={filters.drafts} shortcut={!thread.isHidden} onNavigate={onNavigate}
       drag={thread.isPinned ? { start: startPointer, side: hover?.id === thread.id && hover.zone !== 'inside' ? hover.zone : undefined } : undefined} />
   ));

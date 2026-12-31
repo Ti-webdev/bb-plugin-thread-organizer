@@ -280,6 +280,7 @@ export default async function plugin(bb: BbPluginApi) {
     if (latest.title !== thread.title || latest.archivedAt || latest.deletedAt || latest.visibility !== 'hidden')
       throw new Error('Side chat changed during generation.');
     await threads.update({ threadId, title });
+    bb.realtime.publish('side-title-changed', {});
     return title;
   }
   function sideTitle({ threadId, regenerate, draft }: { threadId: string; regenerate: boolean; draft?: string }) {

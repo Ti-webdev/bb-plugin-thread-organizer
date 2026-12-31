@@ -29,7 +29,7 @@ Pinned threads appear in their folder, in each ancestor folder, and in
 
 ## Switch views from the sidebar
 
-Switch between **Folders** and **Flat list** in the search bar. Each remembers its sort order. Flat list shows pinned chats first and offers Active, Archived and All filters. Search covers active and archived chats.
+**Folders** and **Flat list** remember separate sort orders. Search includes archived chats.
 
 Drag a folder to the center of another heading to nest it, or to the top or bottom edge to reorder it. You can also reorder project shortcuts. New empty folders stay visible until you file the first thread.
 
@@ -47,7 +47,9 @@ Enable **Automatically organize chats with an agent** in Settings → Plugins �
 
 Only unfiled and project-root chats are eligible. No scheduled scan. Failed requests leave chats in place.
 
-## Side chats
+## Side chats and Swarm
+
+Click **Swarm** on the launching chat to toggle matching workers in either view. For launches from a side chat, enable **Side chats** first.
 
 Drag a **Side Chat** branch into BB’s editor to mention it. **Generate side chat titles** runs on the first prompt. **Regenerate side chat title** sends the first question and available reply, or an unsent draft if no prompt was sent, plus parent and previous titles to the selected agent. Usage may incur charges.
 

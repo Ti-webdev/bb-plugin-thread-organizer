@@ -67,6 +67,43 @@ export function sideChatsBySource(threads: readonly Thread[], order: (a: Thread,
   return children;
 }
 
+// Swarm can launch from a hidden Side Chat, even when side branches are off.
+export function groupSwarm(threads: readonly Thread[], sides: readonly Thread[], matches: (t: Thread) => boolean, order: (a: Thread, b: Thread) => number) {
+  const byId = new Map(threads.map(t => [t.id, t]));
+  for (const side of sides) byId.set(side.id, side);
+  const children = new Map<string, Thread[]>();
+  const ancestors = new Set<string>();
+  const roots = threads.filter(thread => {
+    if (thread.originPluginId !== 'swarm') return true;
+    const seen = new Set([thread.id]);
+    let id = thread.parentThreadId;
+    let owner: string | undefined;
+    while (id && !seen.has(id)) {
+      seen.add(id);
+      const parent = byId.get(id);
+      if (!parent) break;
+      if (parent.originPluginId === 'side-chat' && parent.isHidden) {
+        owner ??= parent.id;
+        id = parent.sourceThreadId ?? parent.lifecycleOwnerThreadId ?? parent.parentThreadId;
+      } else if (parent.originPluginId === 'swarm') {
+        id = parent.parentThreadId;
+      } else {
+        if (matches(thread)) {
+          ancestors.add(id);
+          const key = owner ?? id;
+          const group = children.get(key);
+          if (group) group.push(thread);
+          else children.set(key, [thread]);
+        }
+        return false;
+      }
+    }
+    return true;
+  });
+  for (const group of children.values()) group.sort(order);
+  return { roots, children, ancestors };
+}
+
 function lastActivity(thread: Thread) {
   return Math.max(thread.latestAttentionAt ?? 0, thread.experimental_statusChangedAt ?? thread.createdAt);
 }

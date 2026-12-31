@@ -94,6 +94,7 @@ test('side titles use first turn context without a task, respect renames and sup
   const branch = { id: 'side', sourceThreadId: 'parent', originPluginId: 'side-chat', visibility: 'hidden', title: null };
   let sent = false;
   const prompts = [];
+  const publishedTitles = [];
   const { events, sideTitle } = await setup([], {
     providers: { list: async () => [{ id: 'provider', available: true, capabilities: { permissionModes: [] } }] },
     threads: {
@@ -109,6 +110,8 @@ test('side titles use first turn context without a task, respect renames and sup
       stop: async () => {}, delete: async () => ({ ok: true }),
       update: async ({ title }) => { branch.title = title; },
     },
+  }, channel => {
+    if (channel === 'side-title-changed') publishedTitles.push(branch.title);
   });
   await assert.rejects(sideTitle({ threadId: 'side', regenerate: true, draft: '  ' }), /enter a draft/);
   await assert.rejects(sideTitle({ threadId: 'side', regenerate: false, draft: 'Private draft' }), /enter a draft/);
@@ -128,9 +131,12 @@ test('side titles use first turn context without a task, respect renames and sup
   assert.equal(await sideTitle({ threadId: 'side', regenerate: true, draft: 'Private draft' }), 'Contextual summary');
   assert.match(prompts[2], /First question.*First answer.*Parent context/);
   assert.doesNotMatch(prompts[2], /Private draft|Follow-up/);
+  assert.equal(await sideTitle({ threadId: 'side', regenerate: true }), 'Contextual summary');
+  assert.match(prompts[3], /First question.*First answer.*Parent context/);
+  assert.deepEqual(publishedTitles, Array(4).fill('Contextual summary'));
 });
 
-async function setup(records = [], sdk = null) {
+async function setup(records = [], sdk = null, publish = () => {}) {
   let stored = structuredClone(records);
   let rpc;
   const events = {};
@@ -146,7 +152,7 @@ async function setup(records = [], sdk = null) {
         set: async (_key, value) => { stored = structuredClone(value); },
       },
     },
-    realtime: { publish() {} },
+    realtime: { publish },
     rpc: { register(_contract, handlers) { rpc = handlers; } },
     cli: { register() {} },
   });

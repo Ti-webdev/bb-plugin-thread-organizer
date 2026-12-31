@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { state, attentionFirst, availableStatuses, editedDraftId, folderCounts, matchesStatus, sideChatsBySource, threadOrders } from '../lib/status.ts';
+import { state, attentionFirst, availableStatuses, editedDraftId, folderCounts, matchesStatus, groupSwarm, sideChatsBySource, threadOrders } from '../lib/status.ts';
 
 test('only a changed, nonempty sent-message edit marks its thread as a draft', () => {
   const edit = { scope: { kind: 'thread', threadId: 't' }, key: 'sent-message:t:1', text: 'new', isEmpty: false };
@@ -8,6 +8,26 @@ test('only a changed, nonempty sent-message edit marks its thread as a draft', (
   assert.equal(editedDraftId(edit, 'new'), null);
   assert.equal(editedDraftId({ ...edit, text: '', isEmpty: true }, 'old'), null);
   assert.equal(editedDraftId({ ...edit, key: 'thread:t' }, 'old'), null);
+});
+
+test('Swarm groups through hidden side forks and nested workers without losing orphans', () => {
+  const main = { id: 'main' };
+  const side = { id: 'side', sourceThreadId: 'main', originPluginId: 'side-chat', isHidden: true };
+  const worker = { id: 'worker', originPluginId: 'swarm', parentThreadId: 'side' };
+  const nested = { ...worker, id: 'nested', parentThreadId: 'worker' };
+  const orphan = { ...worker, id: 'orphan', parentThreadId: 'missing' };
+  const rows = [worker, nested, orphan, main];
+  const other = { ...side, id: 'other' };
+  const sibling = { ...worker, id: 'sibling', parentThreadId: other.id };
+  const direct = { ...worker, id: 'direct', parentThreadId: main.id };
+  const { roots, children } = groupSwarm([...rows, sibling, direct], [side, other], () => true, threadOrders.Manual);
+  assert.deepEqual(roots, [orphan, main]);
+  assert.deepEqual(children.get('main'), [direct]);
+  assert.deepEqual(children.get('side'), [worker, nested]);
+  assert.deepEqual(children.get('other'), [sibling]);
+  const filtered = groupSwarm(rows, [side], t => t === nested, threadOrders.Manual);
+  assert.deepEqual(filtered.children.get('side'), [nested]);
+  assert.deepEqual([...filtered.ancestors], ['main']);
 });
 
 test('side chats follow their fork source, excluding workers and visible forks', () => {
