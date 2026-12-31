@@ -29,7 +29,7 @@ Pinned threads appear in their folder, in each ancestor folder, and in
 
 ## Switch views from the sidebar
 
-**Folders** and **Flat list** remember separate sort orders. Search includes archived chats.
+Each view remembers its sort order. Drag search results into a supported BB editor to mention active or archived chats.
 
 Drag a folder to the center of another heading to nest it, or to the top or bottom edge to reorder it. You can also reorder project shortcuts. New empty folders stay visible until you file the first thread.
 

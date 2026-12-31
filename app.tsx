@@ -887,8 +887,8 @@ function DraftIcon() {
   </span>;
 }
 
-// BB has no sidebar entry (and thus no split/mention gesture) for hidden branches.
-function startSideMention(down: React.PointerEvent<HTMLElement>, thread: PluginSidebarThread) {
+// Hidden branches and search hits can be absent from BB's sidebar drag registry.
+function startThreadMention(down: React.PointerEvent<HTMLElement>, threadId: string, label: string) {
   if (!down.isPrimary || down.button !== 0 || down.pointerType === 'touch') return;
   const doc = down.currentTarget.ownerDocument;
   const controller = new AbortController();
@@ -920,8 +920,9 @@ function startSideMention(down: React.PointerEvent<HTMLElement>, thread: PluginS
       if (editor) highlight = box?.animate([{ outline: '2px solid var(--primary)' }], { fill: 'forwards' });
       return;
     }
+    const dragging = cursor.isConnected;
     cancel();
-    if (!next) return;
+    if (!dragging || !next) return;
     next.focus({ preventScroll: true });
     const point = doc.caretPositionFromPoint?.(x, y);
     if (point && next.contains(point.offsetNode)) doc.getSelection()?.collapse(point.offsetNode, point.offset);
@@ -936,8 +937,8 @@ function startSideMention(down: React.PointerEvent<HTMLElement>, thread: PluginS
         if (!activeComposer?.insert) throw new Error('This editor cannot insert thread mentions.');
         const caret = doc.getSelection();
         const following = caret?.anchorNode?.nodeType === Node.TEXT_NODE ? caret.anchorNode.textContent?.[caret.anchorOffset] : '';
-        activeComposer.insert([{ kind: 'thread', threadId: thread.id, label: thread.displayTitle,
-          from: 0, to: `@thread:${thread.id}`.length }, following && /\s/.test(following) ? '' : ' ']);
+        activeComposer.insert([{ kind: 'thread', threadId, label,
+          from: 0, to: `@thread:${threadId}`.length }, following && /\s/.test(following) ? '' : ' ']);
       } catch (error) { report(error); }
     });
   };
@@ -987,7 +988,7 @@ function ThreadRow({
       draggable={nativeDrag}
       onPointerDown={event => {
         if ((event.target as Element).closest('button')) return;
-        if (sideMention) return startSideMention(event, thread);
+        if (sideMention) return startThreadMention(event, thread.id, thread.displayTitle);
         drag?.start(event, thread.id);
         splitProps.onPointerDown?.(event);
       }}
@@ -1277,8 +1278,8 @@ function ThreadSearch({ folders, onNavigate, toolbar, filters, children, drafts,
           <h3 className="px-1 py-1 font-semibold">{label} · {hits.length}{more && "+"}</h3>
           {hits.map(hit => {
             const owner = owners.get(hit.id) ?? place?.(hit.projectId, hit.title)?.id;
-            return <button key={hit.id} type="button" className="block w-full rounded-md p-1 text-left hover:bg-state-hover"
-              draggable onDragStart={event => startThreadDrag(event, hit.id)}
+            return <button key={hit.id} type="button" className="block w-full cursor-grab select-none rounded-md p-1 text-left hover:bg-state-hover"
+              onPointerDown={event => startThreadMention(event, hit.id, hit.title)}
               onClick={() => {
                 navigate.toThread(hit.id, { messageSeq: hit.message?.sourceSeq ?? undefined });
                 setText("");

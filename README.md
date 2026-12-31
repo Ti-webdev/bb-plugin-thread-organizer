@@ -32,7 +32,7 @@ The pencil beside **All** appears when another chat or a new thread has a draft.
 
 Turn on **Side chats** between the folder and sort buttons to show indented branches under their source chats. Both views share this choice. Hidden background workers stay out of the list.
 In either view, click **Swarm** beside the chat that launched the workers to show or hide them. For a swarm started in a side chat, turn on **Side chats** and expand it on that branch. The number shows matching workers.
-Drag a side chat into BB’s message editor to mention the branch itself, not its parent. Press Escape to cancel. This requires a mouse or trackpad and an editor that supports BB’s active composer API.
+Drag a search result or side chat into BB’s message editor to mention that thread. A side chat mentions the branch itself, not its parent. Press Escape to cancel. This requires a mouse or trackpad and an editor that supports BB’s active composer API.
 With **Side chats** enabled, the pencil filter lists side chats with drafts individually, even when their source has no draft.
 Enable **Generate side chat titles** to name an untitled branch when its first prompt starts, without waiting for the reply. **Regenerate side chat title** uses the first prompt and its reply if available. If nothing has been sent, this command uses up to 1,200 characters of the draft without submitting it. Open the branch first so BB can load the draft. The selected agent receives this text, parent title and previous title in a temporary hidden chat. Model usage may incur charges. The sidebar refreshes as soon as the title is saved, with a 15-second fallback if the notification is missed.
 
